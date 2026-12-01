@@ -18,7 +18,12 @@ explicitly, pass `-a`: `npx skills add rizalaslams/laravel-rust-skill -a codex` 
 to `.agents/skills/`, which Claude Code, Codex, Cursor, GitHub Copilot, Amp, Gemini CLI,
 OpenCode, and omp all read.
 
-Or copy the skill folder manually:
+Or copy the skill folder manually — the folder must be named `laravel-rust` (its
+frontmatter `name`), e.g.:
+
+```bash
+cp -r skills/laravel-rust ~/.claude/skills/laravel-rust
+```
 
 | Harness | Project scope | Global |
 |---|---|---|
@@ -41,18 +46,18 @@ The skill uses portable frontmatter only (`name`, `description`, `license`,
 
 | File | Covers (docs.rs modules) |
 |---|---|
-| `SKILL.md` | Router: mental model, version policy, golden path, pitfalls |
-| `references/getting-started.md` | foundation, config, prelude, container, context |
-| `references/routing-http.md` | routing, http, errors, rate_limit, url, cookie |
-| `references/validation.md` | validation, `#[laravel::input]` |
-| `references/models-db.md` | model, db, pagination, numeric |
-| `references/auth-sessions.md` | auth, session, hash, crypt |
-| `references/queues-workflows.md` | queue, workflow, schedule, event, broadcast, task, process |
-| `references/mail-notifications.md` | mail, notification, sms, slack |
-| `references/storage-cache-search.md` | storage, cache, redis, search, feature |
-| `references/views-frontend.md` | view, inertia, head, embed |
-| `references/console-scheduling.md` | console, lottery, str, time |
-| `references/testing.md` | testing, stream |
+| `skills/laravel-rust/SKILL.md` | Router: mental model, version policy, golden path, pitfalls |
+| `skills/laravel-rust/references/getting-started.md` | foundation, config, prelude, container, context |
+| `skills/laravel-rust/references/routing-http.md` | routing, http, errors, rate_limit, url, cookie |
+| `skills/laravel-rust/references/validation.md` | validation, `#[laravel::input]` |
+| `skills/laravel-rust/references/models-db.md` | model, db, pagination, numeric |
+| `skills/laravel-rust/references/auth-sessions.md` | auth, session, hash, crypt |
+| `skills/laravel-rust/references/queues-workflows.md` | queue, workflow, schedule, event, broadcast, task, process |
+| `skills/laravel-rust/references/mail-notifications.md` | mail, notification, sms, slack |
+| `skills/laravel-rust/references/storage-cache-search.md` | storage, cache, redis, search, feature |
+| `skills/laravel-rust/references/views-frontend.md` | view, inertia, head, embed |
+| `skills/laravel-rust/references/console-scheduling.md` | console, lottery, str, time |
+| `skills/laravel-rust/references/testing.md` | testing, stream |
 
 ## Version policy
 

@@ -3,7 +3,7 @@
 
 # Mail, Notifications, SMS, Slack
 
-Covers `laravel::mail`, `laravel::notification`, `laravel::sms`, `laravel::slack`.
+Modules: `laravel::mail`, `laravel::notification`, `laravel::sms`, `laravel::slack`.
 `#[notification]` is documented on the module page itself; there is no separate
 `laravel/attr.notification` page (HTTP 404) — the crate-root `attr.notification`
 URL renders the same module docs.

@@ -14,7 +14,7 @@ ships, run this procedure end to end:
 
 2. **Diff the API surface** — open the new docs.rs module index
    (`https://docs.rs/laravel-rust/<ver>/laravel/`) and compare against the module lists in
-   each `references/*.md` header and the SKILL.md reference table. Watch for: renamed
+   each `skills/laravel-rust/references/*.md` header and the SKILL.md reference table. Watch for: renamed
    modules, new/removed items, changed signatures in quoted code.
 
 3. **Update affected files** — re-read the module pages that changed and refresh the
@@ -31,12 +31,14 @@ ships, run this procedure end to end:
 5. **Validate**
 
    ```bash
-   npx skills add . --skill laravel-rust -a claude-code   # or your agent
+   npx skills add ~/code/laravel-rust-skill --list          # discovery dry-run
+   skills-ref validate ~/code/laravel-rust-skill/skills/laravel-rust   # spec validation
+   npx skills add rizalaslams/laravel-rust-skill -a claude-code   # live install test
    npx skills remove
    ```
 
-   and any spec validator available (`skills-ref validate .` from
-   [agentskills/agentskills](https://github.com/agentskills/agentskills)).
+   The skill folder name (`laravel-rust`) equals the frontmatter `name`, so
+   `skills-ref validate` passes directly — no copy workaround needed.
 
 6. **Release** — bump `metadata.version`, commit, tag `vX.Y.Z` matching
    `metadata.version` (consumers pin via `skills-lock.json`, so tags make upgrades explicit).

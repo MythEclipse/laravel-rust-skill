@@ -1,13 +1,13 @@
 ---
 name: laravel-rust
-description: Build, test, and debug Rust web applications written with the laravel-rust crate (the `laravel` lib on crates.io/docs.rs — "Laravel for Rust" by Taylor Otwell, built on Axum + sqlx). TRIGGER whenever the project depends on laravel-rust, imports laravel::, laravel::prelude, or Application::configure(), or the user mentions Laravel for Rust, rust-framework, artisan-style commands, Inertia + Rust, or routing/validation/models/queues/sessions/mail in a Rust Laravel app. SKIP for PHP Laravel projects and for plain Axum projects that do not depend on the crate.
+description: Builds, tests, and debugs Rust web applications written with the laravel-rust crate (the `laravel` lib on crates.io/docs.rs — "Laravel for Rust" by Taylor Otwell, built on Axum + sqlx). TRIGGER whenever the project depends on laravel-rust, imports laravel::, laravel::prelude, or Application::configure(), or the user mentions Laravel for Rust, rust-framework, artisan-style commands, Inertia + Rust, or routing/validation/models/queues/sessions/mail in a Rust Laravel app. SKIP for PHP Laravel projects and for plain Axum projects that do not depend on the crate.
 license: MIT
 compatibility: Rust 1.99+ (edition 2024); laravel-rust 0.1.x with a database driver feature enabled (enabling `database` without sqlite/postgres/mysql is a compile error).
 metadata:
   author: rizalaslams
   version: "0.1.0"
   category: development
-  repository: https://docs.rs/laravel-rust/0.1.1
+  repository: https://github.com/rizalaslams/laravel-rust-skill
   crate-version: "0.1.1"
   content-verified: "2026-12-01"
   tags: "rust, laravel, axum, sqlx, web-framework"

@@ -1,7 +1,7 @@
 > Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
 > relying on signatures if the project pins a newer 0.1.x.
 
-# Views & Frontend
+# Views & frontend
 
 Modules: `laravel::view`, `laravel::inertia`, `laravel::head`, `laravel::embed` (macro `embed!`).
 
@@ -147,4 +147,4 @@ Inertia runtime behavior (from module docs):
 
 https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
 
-No env vars or config flags are documented on the fetched `view`, `head`, or `embed` pages; templates live under `resources/views` and engines are registered through `ViewConfig` (patterns above, `[derived from documented signatures]`).
+No env vars or config flags are documented on the fetched `view`, `head`, or `embed` pages; templates live under `resources/views` and engines are registered through `ViewConfig` (patterns above; derived from documented signatures).

@@ -1,7 +1,7 @@
 > Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
 > relying on signatures if the project pins a newer 0.1.x.
 
-# Testing & Streams
+# Testing & streams
 
 Modules: `laravel::testing`, `laravel::stream`, attribute macro `#[laravel::test]`.
 
@@ -137,4 +137,4 @@ https://docs.rs/laravel-rust/0.1.1/laravel/stream/index.html
 ## Configuration
 
 - No feature flags or env vars are documented on the fetched `testing`, `stream`, or `attr.test` pages.
-- Test runtime config is via the attribute: `#[laravel::test]` (no app) vs `#[laravel::test] async fn f(app: Application)` (fresh app from `app::testing::create`) vs `#[laravel::test(app = path::to::factory)]`. Async tests run on a current-thread Tokio runtime — `[documented on the attr.test page]`. Database refresh, fakes, and test configuration are covered by the testing guide linked from the module docs (`docs/testing.md`).
+- Test runtime config is via the attribute: `#[laravel::test]` (no app) vs `#[laravel::test] async fn f(app: Application)` (fresh app from `app::testing::create`) vs `#[laravel::test(app = path::to::factory)]`. Async tests run on a current-thread Tokio runtime (documented on the `attr.test` page). Database refresh, fakes, and test configuration are covered by the testing guide linked from the module docs (`docs/testing.md`).

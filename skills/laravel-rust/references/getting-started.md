@@ -1,7 +1,7 @@
 > Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
 > relying on signatures if the project pins a newer 0.1.x.
 
-# Getting Started
+# Getting started
 
 Modules: `foundation`, `config`, `prelude`, `container`, `context`.
 

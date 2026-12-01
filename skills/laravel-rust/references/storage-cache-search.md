@@ -1,7 +1,8 @@
 > Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
 > relying on signatures if the project pins a newer 0.1.x.
 
-# Storage, cache, Redis, search & feature flags (storage, cache, redis, search, feature)
+# Storage, cache, search & feature flags
+Modules: `storage`, `cache`, `redis`, `search`, `feature`.
 
 ## Patterns ✅ / Anti-Patterns ❌
 

@@ -3,7 +3,7 @@
 
 # Queues & Workflows
 
-Covers `laravel::queue`, `laravel::workflow`, `laravel::schedule`, `laravel::event`,
+Modules: `laravel::queue`, `laravel::workflow`, `laravel::schedule`, `laravel::event`,
 `laravel::broadcast`, `laravel::task`, `laravel::process`. Sub-crate
 `laravel-rust-queue` (https://docs.rs/laravel-rust-queue/0.1.1/laravel_rust_queue/)
 is internal: re-exported wholesale by `laravel-rust`, lib named `laravel`, so paths
@@ -73,8 +73,10 @@ impl ProcessPodcast {
 # async fn example() -> laravel::Result<()> {
 ProcessPodcast { podcast_id: 42 }.dispatch().await?;
 # Ok(()) }
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/queue/index.html
+
 ```no_run
 use laravel::queue::Queueable;
 use laravel::time::ToSpan;
@@ -95,8 +97,10 @@ impl OnboardUser {
         run.step("send tips", self.send_tips()).await
     }
 }
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/workflow/index.html
+
 ```
 use laravel::Application;
 
@@ -104,8 +108,10 @@ Application::configure().with_schedule(|schedule, _| {
     schedule.call(|| async {}).name("prune").daily_at("02:00");
     schedule.command("inspire").hourly();
 });
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/schedule/index.html
+
 ```rust
 #[derive(Event)]
 struct OrderPlaced {
@@ -115,8 +121,10 @@ struct OrderPlaced {
 async fn send_receipt(event: Event<OrderPlaced>) {
     assert_eq!(event.id, 42);
 }
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/event/index.html
+
 ```no_run
 #[derive(Event)]
 #[event(broadcast(private = "orders.{order_id}"))]
@@ -124,12 +132,16 @@ pub struct OrderShipped {
     pub order_id: i64,
     pub tracking_number: String,
 }
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/broadcast/index.html
+
 ```rust
 let (profile, orders) = task::try_join!(profile(user_id), orders(user_id))?;
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/task/index.html
+
 ```rust
 Process::new(["bash", "import.sh"])
     .timeout(2.minutes())
@@ -137,8 +149,10 @@ Process::new(["bash", "import.sh"])
     .run()
     .await?
     .ensure_successful()?;
+
 ```
 https://docs.rs/laravel-rust/0.1.1/laravel/process/index.html
+
 ## Configuration
 
 - Features: `redis` → redis queue driver; `sqs` → `sqs` + `cloud` queue drivers; `reverb` → `reverb:start` command. `config.queue` names connections; drivers: `database`, `redis`, `sqs`, `cloud`, `sync`, `discard`, or app/package-registered (`Drivers::extend`).

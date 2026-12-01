@@ -1,9 +1,9 @@
 > Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
 > relying on signatures if the project pins a newer 0.1.x.
 
-# Console & Small Utilities
+# Console & small utilities
 
-Covers `laravel::console`, `laravel::lottery`, `laravel::str`, `laravel::time`.
+Modules: `laravel::console`, `laravel::lottery`, `laravel::str`, `laravel::time`.
 
 ## Patterns ✅ / Anti-Patterns ❌
 
