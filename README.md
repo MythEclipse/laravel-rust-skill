@@ -1,5 +1,7 @@
 # laravel-rust skill
 
+[![skills.sh](https://skills.sh/b/rizalaslams/laravel-rust-skill)](https://skills.sh/rizalaslams/laravel-rust-skill)
+
 An [Agent Skill](https://agentskills.io) that teaches coding agents (Claude Code, Codex,
 Cursor, Gemini CLI, OpenCode, omp, and anything that reads `SKILL.md`) how to build
 applications with the [`laravel-rust`](https://crates.io/crates/laravel-rust) crate —
@@ -11,8 +13,29 @@ applications with the [`laravel-rust`](https://crates.io/crates/laravel-rust) cr
 npx skills add rizalaslams/laravel-rust-skill
 ```
 
-Or copy this folder into your agent's skills directory
-(`~/.claude/skills/`, `~/.codex/skills/`, `~/.omp/agent/skills/`, …).
+One command for every harness — the CLI picks the right location. To target one
+explicitly, pass `-a`: `npx skills add rizalaslams/laravel-rust-skill -a codex` installs
+to `.agents/skills/`, which Claude Code, Codex, Cursor, GitHub Copilot, Amp, Gemini CLI,
+OpenCode, and omp all read.
+
+Or copy the skill folder manually:
+
+| Harness | Project scope | Global |
+|---|---|---|
+| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
+| Codex | `.agents/skills/` | `~/.agents/skills/` |
+| Cursor | `.agents/skills/` | `~/.cursor/skills/` |
+| Gemini CLI | `.agents/skills/` | `~/.gemini/skills/` |
+| OpenCode | `.agents/skills/` | `~/.config/opencode/skills/` |
+| GitHub Copilot | `.agents/skills/` | `~/.copilot/skills/` |
+| Amp | `.agents/skills/` | `~/.config/agents/skills/` |
+| Windsurf | `.windsurf/skills/` | `~/.codeium/windsurf/skills/` |
+| Crush | `.crush/skills/` | `~/.config/crush/skills/` |
+| omp | `.omp/skills/` | `~/.omp/agent/skills/` |
+
+The skill uses portable frontmatter only (`name`, `description`, `license`,
+`compatibility`, `metadata`) — no harness-specific fields — so it loads anywhere
+`SKILL.md` is read.
 
 ## What's inside
 
