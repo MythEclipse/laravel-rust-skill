@@ -2,6 +2,7 @@
 > relying on signatures if the project pins a newer 0.1.x.
 
 # Storage, cache, search & feature flags
+
 Modules: `storage`, `cache`, `redis`, `search`, `feature`.
 
 ## Patterns ✅ / Anti-Patterns ❌

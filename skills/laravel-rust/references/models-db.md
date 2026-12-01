@@ -2,6 +2,7 @@
 > relying on signatures if the project pins a newer 0.1.x.
 
 # Models & database
+
 Modules: `model`, `db`, `pagination`, `numeric`.
 
 ## Patterns ✅ / Anti-Patterns ❌

@@ -2,6 +2,7 @@
 > relying on signatures if the project pins a newer 0.1.x.
 
 # Authentication & sessions
+
 Modules: `auth`, `session`, `hash`, `crypt`.
 
 ## Patterns ✅ / Anti-Patterns ❌
