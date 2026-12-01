@@ -19,21 +19,17 @@ Modules: `laravel::view`, `laravel::inertia`, `laravel::head`, `laravel::embed` 
 
 `laravel::view`:
 
-- `view(name, data) -> View` — render a view by dotted name.
-- `data!` — macro that builds the data a view displays.
-- `share` / `ViewConfig::share` — data for every view.
-- `vite()` — renders Vite's asset tags.
+- `view(name, data) -> View` — render a view by dotted name; `data!` builds the data it displays.
+- `share` / `ViewConfig::share` — data for every view; `vite()` renders Vite's asset tags.
 - `Engine` trait — register other template languages via `ViewConfig`; built-in engine `MiniJinja` renders `.html` files, needs the `minijinja` feature.
 
 https://docs.rs/laravel-rust/0.1.1/laravel/view/index.html
 
 `laravel::inertia`:
 
-- `Middleware` trait — `async fn share(&self, &Request) -> laravel::Result<Props>`; shares props with every page and configures pages.
-- `inertia::middleware(...)` — append it to the `web` middleware group.
-- `render`, `flash`, `location` — functions handlers call directly; take the request's `Inertia` as a handler argument for anything else.
+- `Middleware` trait — `async fn share(&self, &Request) -> laravel::Result<Props>`; shares props with every page and configures pages. Append via `inertia::middleware(...)` to the `web` group.
+- `render`, `flash`, `location` — functions handlers call directly; take the request's `Inertia` as a handler argument for anything else. `Page` — handler return type.
 - Props helpers: `props!`, `lazy`, `defer`; `on` makes a prop live.
-- `Page` — handler return type.
 
 https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
 
@@ -142,8 +138,7 @@ https://docs.rs/laravel-rust/0.1.1/laravel/head/index.html
 Feature flags (docs.rs feature page; `inertia` and `minijinja` are the crate's two default features):
 
 - `inertia` (default) — enables `laravel::inertia`; pulls `inertia-laravel-rust ^0.1.0` and the `inertia` feature of the sub-crates.
-- `minijinja` (default) — enables the built-in `MiniJinja` engine for `.html` views; pulls `minijinja ^2`. The `view` docs state the engine "needs the `minijinja` feature".
-- No feature flags are documented for `head` or `embed` on the fetched pages.
+- `minijinja` (default) — enables the built-in `MiniJinja` engine for `.html` views; pulls `minijinja ^2`. The `view` docs state the engine "needs the `minijinja` feature". No feature flags are documented for `head` or `embed` on the fetched pages.
 
 Inertia runtime behavior (from module docs):
 

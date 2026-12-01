@@ -10,7 +10,7 @@ Modules: `laravel::testing`, `laravel::stream`, attribute macro `#[laravel::test
 - ✅ Write application tests with `#[laravel::test]`; a test taking an `Application` gets a fresh, booted app. ❌ Start a server or bind a socket — `MakesHttpRequests` sends requests through middleware, routing, and error handling without a socket.
 - ✅ Import `laravel::testing::prelude::*` to get the test traits. ❌ Call `app.get(...)` without the traits in scope — they are trait methods.
 - ✅ One `Application` argument per test. ❌ Two `Application` arguments — the docs mark that example "This example deliberately fails to compile".
-- ✅ `#[laravel::test(app = path::to::factory)]` to boot from another factory. ❌ Assume a no-argument test has an application — it "runs without an application".
+- ✅ `#[laravel::test(app = path::to::factory)]` to boot from another factory. ❌ Assume a no-argument test has an application — it runs without one.
 - ✅ Use `travel`/`swap`/`listener` on `Application` to move the clock, fake a service, or run one listener. ❌ Patch globals or sleep for time-dependent behavior.
 - ✅ Import `StreamExt` where you call its methods (`map`, `filter`, `then`, `chain`). ❌ Call stream methods without the import — "you can call them only where `StreamExt` is imported".
 - ✅ Depend on `laravel::stream` re-exports. ❌ Add a direct `futures-util` dependency — Laravel re-exports the traits so applications don't need that crate.
@@ -21,10 +21,8 @@ Modules: `laravel::testing`, `laravel::stream`, attribute macro `#[laravel::test
 `laravel::testing` — structs: `TestCommand`, `TestCommandResult`, `DatabaseAssertion`, `AssertableJson`, `TestCallback`, `TestJob`, `TestJobResult`, `TestRequest`, `TestResponse`, `TestRun`, `TestWorkflow`. Traits on `Application` via `prelude`:
 
 - `MakesHttpRequests` — sends requests in tests without opening a socket; returns `TestResponse` with assertions (`assert_ok`, `assert_see`, `assert_json_matches`, `assert_redirect_to_route` in docs).
-- `MakesConsoleRequests` — runs console commands, captures output (`TestCommand`, `TestCommandResult`).
-- `RunsJobs` — runs one attempt of a queued job, or one method of a batch callback, in the test's process.
-- `RunsWorkflows` — runs a workflow until it finishes or suspends; the test can resume it.
-- `InteractsWithDatabase` — asserts what a test left in the database.
+- `MakesConsoleRequests` — runs console commands, captures output (`TestCommand`, `TestCommandResult`). `InteractsWithDatabase` — asserts what a test left in the database.
+- `RunsJobs` — runs one attempt of a queued job, or one method of a batch callback, in the test's process. `RunsWorkflows` — runs a workflow until it finishes or suspends; the test can resume it.
 
 `Application` test methods: `travel` (and other time-travel methods), `swap` (replace a service with a fake), `listener` (run one event listener).
 
@@ -86,35 +84,7 @@ async fn health_check(app: Application) {
 
 https://docs.rs/laravel-rust/0.1.1/laravel/attr.test.html
 
-Stream combinators, `stream!`, `try_stream!`, and a typed `BoxStream` boundary (verbatim; the first three are compile-checked blocks, the last is `no_run`):
-
-```rust
-use laravel::stream::{self, StreamExt};
-
-# #[tokio::main(flavor = "current_thread")]
-# async fn main() {
-let doubled: Vec<u32> = stream::iter([1, 2, 3]).map(|n| n * 2).collect().await;
-
-assert_eq!(doubled, [2, 4, 6]);
-# }
-```
-
-https://docs.rs/laravel-rust/0.1.1/laravel/stream/index.html
-
-```rust
-use laravel::stream::{StreamExt, stream};
-
-# #[tokio::main(flavor = "current_thread")]
-# async fn main() {
-let countdown = stream! {
-    for n in (1..=3).rev() {
-        yield n;
-    }
-};
-
-assert_eq!(countdown.collect::<Vec<_>>().await, [3, 2, 1]);
-# }
-```
+Stream macros and a typed `BoxStream` boundary (verbatim; `try_stream!` is a compile-checked block, `BoxStream` is `no_run`):
 
 https://docs.rs/laravel-rust/0.1.1/laravel/stream/index.html
 
@@ -166,6 +136,5 @@ https://docs.rs/laravel-rust/0.1.1/laravel/stream/index.html
 
 ## Configuration
 
-- No feature flags or env vars are documented on the fetched `testing`, `stream`, or `attr.test` pages. Testing tools are part of the crate's main docs with no feature gate shown.
-- Test runtime config is via the attribute: `#[laravel::test]` (no app) vs `#[laravel::test] async fn f(app: Application)` (fresh app from `app::testing::create`) vs `#[laravel::test(app = path::to::factory)]`. Async tests run on a current-thread Tokio runtime — `[documented on the attr.test page]`.
-- Database refresh, fakes, and test configuration are covered by the testing guide linked from the module docs (`docs/testing.md`); the fetched API page documents no env vars for them.
+- No feature flags or env vars are documented on the fetched `testing`, `stream`, or `attr.test` pages.
+- Test runtime config is via the attribute: `#[laravel::test]` (no app) vs `#[laravel::test] async fn f(app: Application)` (fresh app from `app::testing::create`) vs `#[laravel::test(app = path::to::factory)]`. Async tests run on a current-thread Tokio runtime — `[documented on the attr.test page]`. Database refresh, fakes, and test configuration are covered by the testing guide linked from the module docs (`docs/testing.md`).
