@@ -1,0 +1,14 @@
+{
+  "name": "laravel-rust",
+  "version": "0.1.0",
+  "date": "2026-12-01",
+  "author": "rizalaslams",
+  "abstract": "Agent Skill for the laravel-rust crate (Laravel for Rust on Axum + Tokio + SQLx).",
+  "skill": "laravel-rust",
+  "upstream": {
+    "crate": "https://crates.io/crates/laravel-rust",
+    "crate-version": "0.1.1",
+    "docs": "https://docs.rs/laravel-rust/0.1.1",
+    "content-verified": "2026-12-01"
+  }
+}
