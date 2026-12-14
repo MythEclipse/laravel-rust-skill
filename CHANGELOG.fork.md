@@ -10,9 +10,12 @@ only what the fork changes.
 
 - Every reference file deepened against its source guide so that documented features are no
   longer missing. Line counts before → after: `models-db` 350 → 2337, `routing-http` 370 →
-  1984, `auth-sessions` 331 → 1558, `mail-notifications` 240 → 1121, `console-scheduling` 235 →
-  1001, `views-frontend` 224 → 956, `validation` 294 → 852, `testing` 215 → 755, `packages`
-  98 → 567, `getting-started` 246 → 548, `logging-tracing` 79 → 402. 14 files, 12,879 lines.
+  1984, `auth-sessions` 331 → 1558, `queues-workflows` 272 → 1149, `mail-notifications` 240 →
+  1121, `console-scheduling` 235 → 1001, `views-frontend` 224 → 956, `validation` 294 → 852,
+  `testing` 215 → 755, `storage-cache-search` 231 → 687, `packages` 98 → 567,
+  `getting-started` 246 → 548, `logging-tracing` 79 → 402. 14 files, 14,212 lines.
+- All 68 published guides are now linked from a reference; `documentation` and `upgrade` remain
+  unlinked because both return 404.
 
 ### Added
 
@@ -30,6 +33,10 @@ only what the fork changes.
   - `Lottery::fix` takes an ordered result list, `fix([true, false])`.
 - A sentence in `logging-tracing.md` claiming channels skip errors a console command already
   printed; it appears in none of `logging.md`, `console.md` or `errors.md`.
+- `queues-workflows.md` now states that `queue:work` refuses the `sync` and `discard` drivers,
+  which `laravel-rust-queue-0.3.0/src/queue.rs:490` enforces ("keeps no jobs to work"), and
+  splits the restart/pause behaviour: `queue:restart` warns on the `memory` store and fails on
+  `discard`.
 
 ## [0.2.0] — 2026-12-14
 
