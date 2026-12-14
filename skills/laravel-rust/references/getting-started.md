@@ -3,7 +3,7 @@
 # Getting started
 
 Official guides: `installation`, `upgrading`, `development`, `configuration`, `structure`,
-`lifecycle`, `prelude`, `documentation`, `deployment`.
+`lifecycle`, `prelude`, `deployment`.
 
 ## Patterns ✅ / Anti-Patterns ❌
 
@@ -13,9 +13,15 @@ Official guides: `installation`, `upgrading`, `development`, `configuration`, `s
 - ❌ Renaming the `[lib]` to match your project. ✅ The library is **always** `app`; change only `[package] name`.
 - ❌ Assuming all config is env-only. ✅ Settings come from `.env` **and** typed `src/config/*.rs` sections.
 - ❌ Building API clients or pools per request. ✅ `#[singleton]` on an async factory fn — the container builds once and shares it, discovering it without registration.
-- ❌ `tokio::spawn` for background work — the task gets no context, so helpers such as `config()` panic inside it. ✅ `laravel::task::spawn`, or wrap the future in `Context::scope`.
+- ❌ `tokio::spawn` for background work — the task gets no context, so helpers such as `laravel::url::to()` panic inside it. ✅ `laravel::task::spawn`, or run the future inside `Application::scope`.
 - ❌ Assuming an unparseable env var degrades silently. ✅ The application refuses to start and lists every invalid variable at once — fix all in one pass.
 - ❌ Stringly-typed settings lookup scattered through handlers. ✅ Typed `Config` sections: a misspelled setting doesn't compile.
+- ❌ Writing a service provider for your own application's startup code. ✅ `src/app.rs` has the same hooks (`with_services`, `booted`, …) and they always run after every package's provider.
+- ❌ Running `cargo clean` with no flags when `.cargo/config.toml` sets `build-dir`. ✅ `cargo clean --workspace` — a bare `cargo clean` deletes the shared build cache for **every** Laravel application on the machine.
+- ❌ Upgrading by hand-editing `Cargo.toml` and guessing what broke. ✅ Run the `upgrading-laravel-rust` skill, which reads the new crate's own `docs/upgrade.md`.
+- ❌ Letting an agent write framework code from memory or a web search. ✅ Point it at the docs bundled in the installed crate (`.agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs`).
+- ❌ Running `migrate` on every server of a multi-server deploy. ✅ Run it from one server only, before the new version serves traffic.
+- ❌ Deploying without restarting the queue workers. ✅ A worker runs the code it was compiled with — restart workers on every deploy, like the server.
 
 ## Install and create
 
@@ -52,7 +58,48 @@ DB_CONNECTION=sqlite
 DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 ```
 
-Then `laravel migrate` (it offers to create a missing database).
+Then `laravel migrate` (it offers to create a missing database). `?mode=rwc` tells SQLite to
+create the file on first connect.
+
+## Running locally
+
+`laravel dev` runs the web server, a queue worker, and Vite's asset server together. While it
+runs, saving a file in `src/`, `Cargo.toml`, `Cargo.lock`, or `.env` rebuilds and restarts the
+server and worker, and refreshes the browser once the server is ready. Frontend edits in
+`resources/` hot-reload through Vite, and template edits in `resources/views/` reload the page.
+
+To run one process alone, use the `package.json` scripts:
+
+```shell
+npm run dev:server
+npm run dev:queue
+npm run dev:vite
+```
+
+Console commands run through the `laravel` CLI from any directory inside the project, such as
+`laravel migrate` or `laravel route:list`; the CLI compiles first and shows the compiler's
+output only when the build fails. Where the CLI isn't installed, run them through Cargo:
+
+```shell
+cargo run -- route:list
+```
+
+`laravel list` prints every command the application has. If the app broadcasts over WebSockets,
+enable the `reverb` feature and run `laravel reverb:start` in another terminal alongside
+`laravel dev`.
+
+Before opening a pull request or handing off a change:
+
+```shell
+cargo test
+cargo fmt
+cargo clippy --all-targets
+npm run types:check
+npm run check
+```
+
+`cargo test posts` filters to one test or module; `npm run check:fix` applies the frontend lint
+and formatting fixes it can.
 
 ## Application lifecycle
 
@@ -65,9 +112,7 @@ fn main() -> std::process::ExitCode {
 ```
 
 `src/app.rs` holds `configure()`, which calls `Application::configure()` and chains the
-builders. Startup order is: **configuration** → **providers register** → **your application
-registers** → **Laravel checks the result**, then boot. The default listen address is
-`127.0.0.1:8000`; health checks answer at `/up`.
+builders. The default listen address is `127.0.0.1:8000`; health checks answer at `/up`.
 
 ```rust
 // src/app.rs
@@ -85,6 +130,42 @@ pub fn configure() -> ApplicationBuilder {
 
 `laravel route:list` compiles the app and runs with the same configuration and services as
 the server, so a route that fails to build fails there too.
+
+### Startup sequence
+
+Tests build the same application through `app::testing::create` in `src/testing.rs`. Whether it
+serves requests or runs a test, Laravel assembles it in this order:
+
+1. **Configuration.** Laravel reads the environment and `.env`. Service providers set their
+   defaults, then your `src/config/` files run, so your values override a package's.
+2. **Providers register.** Each package's provider registers its services and adds its routes,
+   middleware, commands, and other definitions.
+3. **Your application registers.** Laravel finds your `#[singleton]`/`#[bind]` services,
+   listeners, and commands. Then `with_services`, `with_routing`, `with_middleware`, and the
+   other callbacks in `src/app.rs` run, after every provider.
+4. **Laravel checks the result.** An invalid environment variable, two conflicting routes, or a
+   task scheduled for a missing command stops the application.
+
+Then it boots: every provider's `boot` runs, followed by the `booted` callbacks in `src/app.rs`.
+Booting happens once, before the first request or command, and every request and command after
+that shares its services. An error from a boot hook stops the application before it handles
+anything. **Booting does not build your services** — each is built the first time something asks
+for it.
+
+Per request: the HTTP kernel removes forwarded headers unless the request came through a trusted
+proxy, assigns a request ID and a context, then global middleware run (host rejection, CORS,
+string trimming) **before routing**, so method spoofing works. The router then matches the route;
+an unmatched URI is served from `public/`, then the fallback route, then `404`. The matched route
+runs its group's middleware (`web`: decrypt cookies, start the session, check CSRF, plus
+`HandleInertiaRequests`; `api`: none by default), then its own middleware, then the handler. The
+response travels back out through the middleware in reverse order. A handler error or panic is
+rendered into a response first, so middleware see an ordinary `404`/`500`.
+
+### Where startup code goes
+
+Your application doesn't need a service provider of its own. `src/app.rs` has the same hooks, and
+they always run after every package's provider — put your startup code there. Service providers
+are for packages you publish and share.
 
 ## Directory structure
 
@@ -108,6 +189,12 @@ the server, so a route that fails to build fails there too.
 `src/config/` holds only three files in a fresh app: `database.rs`, `cors.rs`, `services.rs`.
 Adding a new one requires a `mod` line in `src/config/mod.rs`.
 
+Modules you add follow the same rule — declare the file in the module's `mod.rs` and the module
+in `src/lib.rs`. Rust compiles only declared modules, so a forgotten `mod` line silently skips
+the file and nothing in it runs. Usual ones: `src/jobs/`, `src/mail/`, `src/notifications.rs`,
+`src/policies/`, `src/services/`, `src/features.rs`. Declare a module `pub` when tests need its
+items.
+
 ## The prelude
 
 ```rust
@@ -121,8 +208,15 @@ methods: `context`/`with_context`, `or_abort`, `can`/`authorize`, `features`,
 `Rule::unique`/`Rule::exists`, string helpers (`snake`), date helpers (`is_past`), spans
 (`5.minutes()`), `with_cookie`/`without_cookie`, and `load`/`with` for eager loading.
 
-Tests import `laravel::testing::prelude::*` instead, which adds the request methods,
-`command`, database assertions, and `json!`.
+Those methods come from traits, so they only work in files that import the prelude. When the
+compiler says `or_abort` doesn't exist, check the file's imports.
+
+Everything else comes from its own module — `laravel::foundation::ServiceProvider`,
+`laravel::view::View`. The prelude deliberately leaves out `Result` and `Error` so they don't
+replace Rust's own.
+
+Tests import `laravel::testing::prelude::*` instead: everything in the prelude plus the request
+methods (`get`, `post`, …), `command`, the database assertions, and `json!`.
 
 ## Configuration files
 
@@ -207,6 +301,152 @@ timeout is 10 seconds. Read it as `Section<Stripe>` in a handler or
 | `reverb` | The `reverb:start` command for local WebSocket development |
 | `search` | Full-text search over models; also needs `database` plus a driver |
 
+## Cargo build artifacts and disk space
+
+Cargo compiles every crate in the dependency graph from source, so artifacts can reach tens of
+gigabytes across several applications, worktrees, or debug/release builds. New applications ship
+two defaults that keep it down.
+
+`.cargo/config.toml` points Cargo's intermediate build directory at one shared location:
+
+```toml
+[build]
+build-dir = "{cargo-cache-home}/build/laravel-rust"
+```
+
+Compiled dependencies land in `~/.cargo/build/laravel-rust` (macOS and Linux), so each
+application's `target/` holds only its own final binaries, and a second application or worktree
+reuses what is already compiled. Remove the `build-dir` line to keep an application's artifacts
+inside its own `target/`.
+
+`Cargo.toml` trims debug information while keeping readable stack traces for your own code:
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+```
+
+`line-tables-only` keeps file names and line numbers in panics and backtraces without writing
+full variable tables; `debug = false` for third-party crates omits their symbols. Set
+`debug = true` temporarily to inspect local variables in `lldb`/`gdb`.
+
+Cleaning up:
+
+| Command | Removes |
+|---|---|
+| `cargo clean --dry-run` | Nothing — previews what would be removed and how much space it reclaims |
+| `cargo clean --workspace` | The current application's artifacts only; compiled dependencies stay in the shared cache |
+| `cargo clean --release` | Only the release profile |
+| `cargo clean` | The project's `target/` **and** the whole shared cache at `~/.cargo/build/laravel-rust` |
+
+Because `build-dir` is shared, a bare `cargo clean` forces every Laravel application on the
+machine to recompile its dependencies. Habits that keep caches lean: run `cargo clean` once after
+each `rustup update`; remove unused toolchains with `rustup toolchain remove <name>`; enable only
+the Cargo features you use; avoid local release builds; and watch both
+`~/.cargo/build/laravel-rust` and `~/.cargo/registry`.
+
+## Developing with AI agents
+
+Every new application ships two instruction files and a `.agents/skills/` directory:
+
+- `AGENTS.md` — the application's layout, verification commands, and conventions.
+- `CLAUDE.md` — imports `@AGENTS.md`, so either file gives the same instructions.
+- `.agents/skills/` — eight Agent Skills loaded on demand: `writing-laravel-rust-apps`,
+  `database-and-models`, `validation-and-input`, `auth-and-authorization`,
+  `queues-and-workflows`, `testing-laravel-rust-apps`, `inertia-frontend`,
+  `upgrading-laravel-rust`.
+
+Update `AGENTS.md` and `.agents/skills/` as the application grows, so every session follows the
+team's patterns. Because the crate bundles the complete Markdown guides for the installed
+version, an agent reads the exact docs rather than memorized signatures:
+
+```shell
+node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs
+```
+
+That prints the docs directory for the current `Cargo.lock`; open `<docs>/documentation.md` and
+the guide for the feature at hand before writing code. Cloud coding agents work well for the same
+reason: compilation and full test suites run remotely, several tasks proceed in parallel, and
+`cargo test` / `npm run check` give objective feedback the agent can act on.
+
+## Upgrading
+
+Laravel for Rust is in **beta**: releases before 1.0 may include breaking changes to APIs and
+configuration. Every published release ships its own version-matched `docs/` inside the crate,
+including a release-by-release `docs/upgrade.md`, and every new application includes the
+`upgrading-laravel-rust` Agent Skill.
+
+Because `docs/upgrade.md` is organized chronologically, an agent applies every version section
+strictly newer than the starting version, oldest to newest, in a single pass. Following the
+skill, it will:
+
+1. Record the currently resolved `laravel-rust` version.
+2. Check crates.io, update `Cargo.toml` (preserving enabled Cargo features when crossing `0.x`
+   minor versions), and run `cargo update -p laravel-rust`.
+3. Locate the newly installed crate's `docs/` and read `docs/upgrade.md` in full.
+4. Search the application for every breaking change between the two versions, apply the
+   migrations that affect it, and update any local `.agents/skills/` examples that changed.
+5. Run `cargo fmt`, `cargo clippy --all-targets`, `cargo test`, and `cargo run -- route:list`,
+   then report what changed plus any behavioural or `.env` defaults worth reviewing.
+
+The prompt is just "Upgrade Laravel to the latest version." (or a specific release). For an
+application created before the skill existed, install it first:
+
+```text
+Download https://raw.githubusercontent.com/laravel/rust/0.x/.agents/skills/upgrading-laravel-rust/SKILL.md into .agents/skills/upgrading-laravel-rust/SKILL.md, list `upgrading-laravel-rust` under the Skills section of AGENTS.md if it isn't already there, and then follow that skill to upgrade this application to the latest release of laravel-rust.
+```
+
+Commit `.agents/skills/upgrading-laravel-rust/SKILL.md` so later upgrades only need a short
+prompt.
+
+### Breaking changes by release
+
+**v0.3.0** — the database layer dropped `sqlx` for its own driver layer over `tokio-postgres`,
+`mysql_async`, and `rusqlite`:
+
+| Before | After |
+|---|---|
+| `laravel::db::AnyConnection` | `laravel::db::Connection` |
+| `laravel::db::AnyTransaction<'_>` | `laravel::db::Transaction<'_>` |
+| `laravel::db::AnyQuery<'_>` | `laravel::db::Query<'_>` |
+| `laravel::db::AnyRow` | `laravel::db::Row` |
+| `laravel::db::AnyQueryResult` | `laravel::db::QueryResult` |
+| `laravel::db::AnyResultSet` | `laravel::db::ResultSet` |
+| `laravel::db::connection_for::<DB>(name)` | `laravel::db::connection(name)` |
+| `laravel::db::default_connection_for::<DB>()` | `laravel::db::default_connection()` |
+| `laravel::db::sqlx::AssertSqlSafe` | `laravel::db::AssertSqlSafe` |
+| `laravel::db::sqlx::Error` | `laravel::db::DatabaseError` |
+| `sqlx::postgres::PgConnectOptions` | `laravel::config::database::PostgresOptions` |
+| `sqlx::mysql::MySqlConnectOptions` | `laravel::config::database::MySqlOptions` |
+| `sqlx::sqlite::SqliteConnectOptions` | `laravel::config::database::SqliteOptions` |
+
+`laravel::db::sqlx` and `laravel::db::Backend` are gone; migration signatures take
+`&mut Transaction<'_>` or `&Connection`. CSRF failures are now `403` with
+`laravel::http::middleware::TokenMismatch` and `X-CSRF-Error: token-mismatch` instead of `419`
+(the built-in `419 => "Page Expired"` override was removed). Fallbacks handle only `GET`/`HEAD`;
+unknown API URIs and wrong methods on API routes answer JSON `404`/`405`; idle connections close
+after 75 seconds.
+
+**v0.2.0** — `laravel::db::migrations!` became a module-level declaration:
+
+```rust
+// Before (src/app.rs)
+.with_migrations(laravel::db::migrations!("database/migrations"))
+
+// After (src/app.rs)
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+.with_migrations(migrations())
+```
+
+`laravel::db::schema!(..)` did not change. Sticky database connections now default to `true`
+(`DB_STICKY=false` or `.sticky(false)` opts out), zero `Decimal` values keep their scale when
+displayed or serialized, the JSON key byte budget is ten times the route's `LimitBody`, and the
+database queue `jobs` index became `(queue, id)`.
+
 ## Deployment
 
 ```shell
@@ -214,19 +454,53 @@ cargo build --release
 npm run build          # npm run build:ssr if INERTIA_SSR=true, then `node bootstrap/ssr/app.js`
 ```
 
+The binary lands in `target/release/`, named after the project. Always deploy a release build.
+
+Put these next to the binary on the server, and start it from the application directory:
+
+| Path | Holds |
+|---|---|
+| `public/` | The assets `npm run build` writes to `public/build/` |
+| `resources/views/` | Your views and the root view every page renders in |
+| `storage/` | Files the application writes — uploads, log files |
+| `bootstrap/ssr/` | The SSR bundle, if you use server-side rendering |
+
+If a process manager starts the binary elsewhere, set `APP_BASE_PATH` to the application
+directory — setting it in `.env` does not work, because Laravel reads `.env` from the directory
+it starts in.
+
 ```ini
 APP_ENV=production
 APP_DEBUG=false
 APP_KEY=base64:...
 APP_URL=https://example.com
+DATABASE_URL=postgres://app:***@db.internal/example
 SERVER_HOST=0.0.0.0
 SERVER_PORT=8000
-SERVER_MAX_CONNECTIONS=2048
-SERVER_IDLE_TIMEOUT=75
 ```
 
-Always set `APP_DEBUG=false`: with debug on, errors render the error, its causes, the route,
-and the request for anyone to see. Behind a load balancer, trust its range in `src/app.rs`:
+Generate a production key with `./example-app key:generate --show`; never reuse the local one.
+Always set `APP_DEBUG=false`: with debug on, errors render the error, its causes, the route, and
+the request for anyone to see.
+
+Run `./example-app` with no arguments to serve. Run it under a process manager (systemd or the
+container platform) so it starts with the machine and restarts if it stops; a new version means
+replacing the binary and restarting the process.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SERVER_HOST` / `SERVER_PORT` | `127.0.0.1:8000` | Listen address; use `0.0.0.0` in a container |
+| `SERVER_SHUTDOWN_TIMEOUT` | 20 seconds | How long `SIGTERM`/Ctrl+C lets in-flight requests finish; anything still running gets `503` |
+| `SERVER_MAX_CONNECTIONS` | 8,192 | Concurrent TCP connections, idle keep-alive and event streams included; `0` disables the limit |
+| `SERVER_IDLE_TIMEOUT` | 75 seconds | Closes connections that send no request; `0` disables it |
+
+Keep `SERVER_SHUTDOWN_TIMEOUT` below your process manager's kill grace period, and
+`SERVER_IDLE_TIMEOUT` above the upstream idle timeout of any proxy in front of the server.
+During shutdown, event streams close immediately, ticks stop scheduling, and a tick marked
+`run_on_shutdown` runs once after active requests and background work finish.
+
+Behind a load balancer, trust its range in `src/app.rs` so `request.ip()` is the client's address
+and generated URLs start with `https://`:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -234,13 +508,41 @@ and the request for anyone to see. Behind a load balancer, trust its range in `s
 })
 ```
 
-Run `./example-app migrate --force`, `./example-app queue:work`, and a cron entry calling
-`./example-app schedule:run`. A local `storage/` directory belongs to one server — keep
-uploads in object storage in production.
+Health checks answer at `/up` with a `200` once the application has started; change the path with
+`routing.health("/up")` if it clashes with a route.
+
+Run `./example-app migrate --force` before the new version serves traffic — `migrate` asks for
+confirmation in production, and on several servers you run it from one of them only.
+
+Run at least one `./example-app queue:work` under the process manager, and restart the workers on
+every deploy. For scheduled tasks, one cron entry runs the scheduler every minute:
+
+```shell
+* * * * * cd /path/to/example-app && ./example-app schedule:run >> /dev/null 2>&1
+```
+
+If the schedule has sub-minute tasks, run `./example-app schedule:interrupt` once the new build is
+in place, so a `schedule:run` that is already repeating them stops instead of running the previous
+build until the end of the minute.
+
+A local `storage/` directory belongs to one server, and many hosts erase it on every deploy — keep
+uploads in object storage (Laravel Cloud Object Storage, or an S3-compatible disk with the `s3`
+feature) in production.
+
+On Laravel Cloud, the application listens on the address and port Cloud gives it — no
+`SERVER_HOST`/`SERVER_PORT` — and each environment gets its own `APP_KEY`. Add
+`cargo build --release` and `npm ci && npm run build` to the build commands, and
+`example-app migrate --force` to the deploy commands; Cloud runs deploy commands once per deploy
+however many instances there are. Enable `sqs` and set `QUEUE_CONNECTION=cloud` for managed
+queues, use Cloud's managed Reverb instead of `reverb:start`, and turn on the **Scheduler** toggle
+instead of a cron entry. With several instances, mark once-only tasks `on_one_runner` and point
+`CACHE_STORE` at a shared store such as `database`.
 
 Guides: <https://laravel.com/rust/docs/installation> ·
+<https://laravel.com/rust/docs/development> ·
 <https://laravel.com/rust/docs/configuration> ·
 <https://laravel.com/rust/docs/structure> ·
 <https://laravel.com/rust/docs/lifecycle> ·
 <https://laravel.com/rust/docs/prelude> ·
+<https://laravel.com/rust/docs/upgrading> ·
 <https://laravel.com/rust/docs/deployment>
