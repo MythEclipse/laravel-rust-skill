@@ -16,7 +16,8 @@ only what the fork changes.
 
 ### Added
 
-- Nothing new since `v0.2.0`; this release completes the existing files.
+- `README.md` — how to symlink this checkout into a harness (`~/.hermes/skills/`,
+  `~/.agents/skills/`) instead of copying it, so `git pull` is the whole update.
 
 ### Fixed
 
