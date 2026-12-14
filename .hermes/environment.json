@@ -1,0 +1,19 @@
+{
+  "name": "laravel-rust skill",
+  "kind": "docs",
+  "bootstrap": [],
+  "build": [
+    "bash -n skills/laravel-rust/scripts/check_features.sh",
+    "jq -e . skills/laravel-rust/metadata.json > /dev/null",
+    "npx --yes skills add . --list"
+  ],
+  "test": [
+    "bash scripts/verify.sh"
+  ],
+  "start": null,
+  "port": null,
+  "readinessPath": null,
+  "evidence": [
+    "No compiler: this repo ships Markdown, JSON and one shell script"
+  ]
+}
