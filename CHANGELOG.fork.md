@@ -32,6 +32,9 @@ Retargeted the skill from laravel-rust 0.1.1 (docs.rs module pages) to laravel-r
 - `UPDATING.md` — update procedure now sources the crate's bundled `docs/` and diffs between
   registry versions, with a note that the `0.x` branch describes unreleased APIs.
 - `scripts/check_features.sh` — bumped the version in its error template from `0.1` to `0.3`.
+- `scripts/verify.sh` + `.hermes/environment.json` — a verification recipe for a repo with no
+  compiler: manifest parses, every reference is version-stamped, the skill discovers, and the
+  feature check accepts a driver while rejecting its absence.
 
 ### Fixed
 
