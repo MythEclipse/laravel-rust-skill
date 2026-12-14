@@ -53,7 +53,8 @@ by task rather than by module.
 | File | Covers (official guides) |
 |---|---|
 | `skills/laravel-rust/SKILL.md` | Router: mental model, version policy, golden path, pitfalls |
-| `skills/laravel-rust/references/getting-started.md` | installation, upgrading, development, configuration, structure, lifecycle, prelude, documentation, deployment |
+| `skills/laravel-rust/references/getting-started.md` | installation, upgrading, development, configuration, structure, lifecycle, prelude, deployment |
+| `skills/laravel-rust/references/architecture.md` | container, context |
 | `skills/laravel-rust/references/routing-http.md` | routing, handlers, middleware, requests, responses, urls, errors, rate-limiting |
 | `skills/laravel-rust/references/validation.md` | validation |
 | `skills/laravel-rust/references/models-db.md` | database, queries, pagination, schema, migrations, seeding, models, model-relationships, factories |
@@ -61,7 +62,7 @@ by task rather than by module.
 | `skills/laravel-rust/references/queues-workflows.md` | queues, workflows, tasks, events, broadcasting, websockets, processes |
 | `skills/laravel-rust/references/mail-notifications.md` | mail, notifications, slack, sms |
 | `skills/laravel-rust/references/storage-cache-search.md` | filesystem, cache, redis, search, feature-flags, http-client |
-| `skills/laravel-rust/references/views-frontend.md` | inertia, views, templates, head, images |
+| `skills/laravel-rust/references/views-frontend.md` | inertia, views, templates, head |
 | `skills/laravel-rust/references/console-scheduling.md` | console, scheduling, strings, time, lottery |
 | `skills/laravel-rust/references/logging-tracing.md` | logging, tracing |
 | `skills/laravel-rust/references/packages.md` | packages |

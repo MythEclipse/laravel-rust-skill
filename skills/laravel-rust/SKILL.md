@@ -73,7 +73,8 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 
 | Area | File | Official guides covered |
 |---|---|---|
-| Install, configure, bootstrap | references/getting-started.md | installation, upgrading, development, configuration, structure, lifecycle, prelude, documentation, deployment |
+| Install, configure, bootstrap | references/getting-started.md | installation, upgrading, development, configuration, structure, lifecycle, prelude, deployment |
+| Architecture: container, context | references/architecture.md | container, context |
 | Routes, handlers, middleware, HTTP | references/routing-http.md | routing, handlers, middleware, requests, responses, urls, errors, rate-limiting |
 | Input validation | references/validation.md | validation |
 | Database, queries, models | references/models-db.md | database, queries, pagination, schema, migrations, seeding, models, model-relationships, factories |
@@ -81,11 +82,15 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 | Queues, workflows, tasks, events | references/queues-workflows.md | queues, workflows, tasks, events, broadcasting, websockets, processes |
 | Mail, notifications, Slack, SMS | references/mail-notifications.md | mail, notifications, slack, sms |
 | Files, cache, search, HTTP client | references/storage-cache-search.md | filesystem, cache, redis, search, feature-flags, http-client |
-| Views, Inertia, templates, head | references/views-frontend.md | inertia, views, templates, head, images |
+| Views, Inertia, templates, head | references/views-frontend.md | inertia, views, templates, head |
 | Console commands, scheduling, utilities | references/console-scheduling.md | console, scheduling, strings, time, lottery |
 | Logging and tracing | references/logging-tracing.md | logging, tracing |
 | Package development | references/packages.md | packages |
 | Testing | references/testing.md | testing |
+
+68 guides in 11 sections; `docs/documentation.md` is the index (not published as a page), and
+`docs/upgrade.md` holds the per-release breaking changes (also not published — read it from the
+crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guide>`.
 
 ## Common Pitfalls
 
