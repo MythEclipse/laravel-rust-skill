@@ -1,20 +1,23 @@
 # laravel-rust skill
 
-[![skills.sh](https://skills.sh/b/rizalaslams/laravel-rust-skill)](https://skills.sh/rizalaslams/laravel-rust-skill)
+[![skills.sh](https://skills.sh/b/MythEclipse/laravel-rust-skill)](https://skills.sh/MythEclipse/laravel-rust-skill)
 
 An [Agent Skill](https://agentskills.io) that teaches coding agents (Claude Code, Codex,
 Cursor, Gemini CLI, OpenCode, omp, and anything that reads `SKILL.md`) how to build
 applications with the [`laravel-rust`](https://crates.io/crates/laravel-rust) crate —
 "Laravel for Rust" by Taylor Otwell, a full-stack Rust web framework on Axum + Tokio + SQLx.
 
+This is a fork of [rizalaslams/laravel-rust-skill](https://github.com/rizalaslams/laravel-rust-skill)
+retargeted at laravel-rust **0.3.0**; see [CHANGELOG.fork.md](CHANGELOG.fork.md) for what changed.
+
 ## Install
 
 ```bash
-npx skills add rizalaslams/laravel-rust-skill
+npx skills add MythEclipse/laravel-rust-skill
 ```
 
 One command for every harness — the CLI picks the right location. To target one
-explicitly, pass `-a`: `npx skills add rizalaslams/laravel-rust-skill -a codex` installs
+explicitly, pass `-a`: `npx skills add MythEclipse/laravel-rust-skill -a codex` installs
 to `.agents/skills/`, which Claude Code, Codex, Cursor, GitHub Copilot, Amp, Gemini CLI,
 OpenCode, and omp all read.
 
@@ -44,34 +47,47 @@ The skill uses portable frontmatter only (`name`, `description`, `license`,
 
 ## What's inside
 
-| File | Covers (docs.rs modules) |
+Each reference file mirrors the official guides at <https://laravel.com/rust/docs>, grouped
+by task rather than by module.
+
+| File | Covers (official guides) |
 |---|---|
 | `skills/laravel-rust/SKILL.md` | Router: mental model, version policy, golden path, pitfalls |
-| `skills/laravel-rust/references/getting-started.md` | foundation, config, prelude, container, context |
-| `skills/laravel-rust/references/routing-http.md` | routing, http, errors, rate_limit, url, cookie |
-| `skills/laravel-rust/references/validation.md` | validation, `#[laravel::input]` |
-| `skills/laravel-rust/references/models-db.md` | model, db, pagination, numeric |
-| `skills/laravel-rust/references/auth-sessions.md` | auth, session, hash, crypt |
-| `skills/laravel-rust/references/queues-workflows.md` | queue, workflow, schedule, event, broadcast, task, process |
-| `skills/laravel-rust/references/mail-notifications.md` | mail, notification, sms, slack |
-| `skills/laravel-rust/references/storage-cache-search.md` | storage, cache, redis, search, feature |
-| `skills/laravel-rust/references/views-frontend.md` | view, inertia, head, embed |
-| `skills/laravel-rust/references/console-scheduling.md` | console, lottery, str, time |
-| `skills/laravel-rust/references/testing.md` | testing, stream |
+| `skills/laravel-rust/references/getting-started.md` | installation, upgrading, development, configuration, structure, lifecycle, prelude, documentation, deployment |
+| `skills/laravel-rust/references/routing-http.md` | routing, handlers, middleware, requests, responses, urls, errors, rate-limiting |
+| `skills/laravel-rust/references/validation.md` | validation |
+| `skills/laravel-rust/references/models-db.md` | database, queries, pagination, schema, migrations, seeding, models, model-relationships, factories |
+| `skills/laravel-rust/references/auth-sessions.md` | authentication, authorization, session, cookies, csrf, hashing, passwords, verification, encryption, social-login |
+| `skills/laravel-rust/references/queues-workflows.md` | queues, workflows, tasks, events, broadcasting, websockets, processes |
+| `skills/laravel-rust/references/mail-notifications.md` | mail, notifications, slack, sms |
+| `skills/laravel-rust/references/storage-cache-search.md` | filesystem, cache, redis, search, feature-flags, http-client |
+| `skills/laravel-rust/references/views-frontend.md` | inertia, views, templates, head, images |
+| `skills/laravel-rust/references/console-scheduling.md` | console, scheduling, strings, time, lottery |
+| `skills/laravel-rust/references/logging-tracing.md` | logging, tracing |
+| `skills/laravel-rust/references/packages.md` | packages |
+| `skills/laravel-rust/references/testing.md` | testing |
 
 ## Version policy
 
-Content verified against **docs.rs/laravel-rust/0.1.1 on 2026-12-01**. The crate is 0.1.x —
-APIs may change between releases. Each reference file carries a verification header;
-see [UPDATING.md](UPDATING.md) for the mechanical update procedure.
+Content verified against the **laravel-rust 0.3.0** crate documentation (the `docs/` folder
+shipped inside the published crate, which is what laravel.com/rust/docs renders) on
+**2026-12-14**. The crate is 0.x — APIs may change between minor releases, and the guides
+list breaking changes per release. Each reference file carries a verification header; see
+[UPDATING.md](UPDATING.md) for the mechanical update procedure.
+
+Because the guides ship inside the crate, an application can read the version-matched
+documentation offline at `~/.cargo/registry/src/*/laravel-rust-<version>/docs/` after
+`cargo fetch`. That copy — not the `0.x` branch on GitHub — is the authority for the version
+you actually depend on.
 
 ## Scope & disclaimers
 
 - This skill targets the Rust crate `laravel-rust`. It is **not** for PHP Laravel.
 - Not affiliated with laravel.com or Taylor Otwell.
 - Not related to `larust.dev` or `portside-labs/laravel-rust` (unofficial projects).
-- The framework's source repository (`github.com/laravel/rust-framework`) is private as of
-  2026-12-01; all content here is sourced from the published crate's docs.rs pages.
+- The framework's source repository (`github.com/laravel/rust-framework`) is public as of
+  2026-12-14. Its `0.x` branch runs ahead of the published crate, so this skill follows the
+  crate's bundled `docs/` instead; content here matches the published 0.3.0 release.
 
 ## License
 

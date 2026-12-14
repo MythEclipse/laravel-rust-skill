@@ -1,150 +1,224 @@
-> Verified against docs.rs/laravel-rust/0.1.1 on 2026-12-01 — re-verify before
-> relying on signatures if the project pins a newer 0.1.x.
+> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
 
-# Views & frontend
+# Views, Inertia, templates, head, and images
 
-Modules: `laravel::view`, `laravel::inertia`, `laravel::head`, `laravel::embed` (macro `embed!`).
+Official guides: `inertia`, `views`, `templates`, `head`, `images`.
 
 ## Patterns ✅ / Anti-Patterns ❌
 
-- ✅ Keep HTML in templates under `resources/views`, gather data in handlers. ❌ Build HTML strings in Rust handlers.
-- ✅ Dotted view names map to directories: `users.index` is `resources/views/users/index.html`. ❌ Pass file paths or extensions to `view(...)`.
-- ✅ Enable `minijinja` for the built-in `.html` engine (Jinja syntax). ❌ Expect `.html` views to render without the feature.
-- ✅ Share cross-page data via `share` / `ViewConfig::share`; page data via `data!`. ❌ Repeat the same prop in every handler.
-- ✅ Inertia handlers return `Page` from `inertia::render`. ❌ Hand-write Inertia JSON responses.
-- ✅ Add per-page `<head>` tags with `head::merge(...)` in the handler; ❌ hardcode titles per route in layouts.
-- ✅ Let the package embed runtime files with `embed!`. ❌ Assume dependency source files exist next to a deployed binary.
+- ❌ Building HTML strings in a handler. ✅ Templates in `resources/views`; the handler gathers data.
+- ❌ Passing a file path or extension to `view(..)`. ✅ Dotted name: `admin.profile` is `resources/views/admin/profile.html`.
+- ❌ Calling `inertia::render` on a route outside `web`. ✅ It needs `HandleInertiaRequests`; elsewhere it's a server error.
+- ❌ Sending a model straight into props without checking fields. ✅ Every prop is visible in the browser — `#[serde(skip)]` private fields (`PasswordHash`/`RememberToken` can't serialize at all).
+- ❌ Prop keys in the wrong case. ✅ Keys keep exactly the casing you write; write `canEdit => can_edit` when the frontend wants camelCase.
+- ❌ A `null` branch beside a prop helper. ✅ Use `inertia::null()` so both branches share one `Prop` type.
+- ❌ A missing view or variable at runtime. ✅ It is a `500`; in debug mode the error points at the template file and line.
+- ❌ Expecting SSR to be on. ✅ `INERTIA_SSR=true`, `npm run build:ssr`, then `node bootstrap/ssr/app.js` — the bundle must exist before startup outside debug.
 
-## API surface
-
-`laravel::view`:
-
-- `view(name, data) -> View` — render a view by dotted name; `data!` builds the data it displays.
-- `share` / `ViewConfig::share` — data for every view; `vite()` renders Vite's asset tags.
-- `Engine` trait — register other template languages via `ViewConfig`; built-in engine `MiniJinja` renders `.html` files, needs the `minijinja` feature.
-
-https://docs.rs/laravel-rust/0.1.1/laravel/view/index.html
-
-`laravel::inertia`:
-
-- `Middleware` trait — `async fn share(&self, &Request) -> laravel::Result<Props>`; shares props with every page and configures pages. Append via `inertia::middleware(...)` to the `web` group.
-- `render`, `flash`, `location` — functions handlers call directly; take the request's `Inertia` as a handler argument for anything else. `Page` — handler return type.
-- Props helpers: `props!`, `lazy`, `defer`; `on` makes a prop live.
-
-https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
-
-`laravel::head`:
-
-- `Head` — title, description, canonical URL, robots, Open Graph and Twitter tags, icons, resource hints, alternates, feeds, custom tags, JSON-LD. Builders in docs: `Head::new().title(..).og_type(OgType::Article).og_image(OgImage::new(..).alt(..).size(1200, 630))`.
-- `head::merge(head)` — add to the current request's head; `head::render` renders it; layouts render the result with `{{ head() }}`. Defaults: `ApplicationBuilder::with_head`, `Route::with_head`.
-- Layer precedence (lowest → highest): app name as title → app defaults → route head → handler/middleware merge → error-page status reason as title → app error metadata. Single values: highest layer wins. Repeatable values are keyed: same key replaces in place.
-
-https://docs.rs/laravel-rust/0.1.1/laravel/head/index.html
-
-`laravel::embed`:
-
-- `embed!` — compiles files (e.g. a package's views and assets) into the binary, so a deployed application still has them. No signature example on the page beyond the macro name.
-
-https://docs.rs/laravel-rust/0.1.1/laravel/macro.embed.html
-
-## Worked example
-
-Render a view (`no_run` example, verbatim):
+## Inertia
 
 ```rust
-use laravel::view::{View, data, view};
+use laravel::inertia::{self, Page, props};
 
-async fn index() -> View {
-    let users = vec!["Taylor", "Abigail"];
+use crate::models::Post;
 
-    view("users.index", data! { users })
+pub async fn show(post: Post) -> Page {
+    inertia::render("Posts/Show", props! { post })
 }
 ```
 
-https://docs.rs/laravel-rust/0.1.1/laravel/view/index.html
+The component lives at `resources/js/pages/Posts/Show.tsx` and receives `post` directly.
 
-Its template, extended from a layout (verbatim):
-
-```html
-{% extends "layouts.app" %}
-
-{% block content %}
-  <ul>
-    {% for user in users %}
-      <li>{{ user }}</li>
-    {% endfor %}
-  </ul>
-{% endblock %}
-```
-
-https://docs.rs/laravel-rust/0.1.1/laravel/view/index.html
-
-Inertia middleware + page (verbatim; the `share` example is a plain compile-checked block, `render` is `no_run`):
+### Middleware
 
 ```rust
-use laravel::http::{MiddlewareConfig, Request};
 use laravel::inertia::{self, Props, props};
+use laravel::prelude::*;
 
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, _request: &Request) -> laravel::Result<Props> {
-        Ok(props! { name => laravel::config().app.name.clone() })
+        Ok(props! {
+            name => laravel::config().app.name.clone(),
+        })
+    }
+
+    fn error_page(&self) -> Option<&str> {
+        Some("Error")
     }
 }
+```
 
-fn configure(middleware: &mut MiddlewareConfig) {
+Register on the `web` group in `src/app.rs`:
+
+```rust
+.with_middleware(|middleware, _| {
     middleware.web(|web| {
         web.append(inertia::middleware(HandleInertiaRequests));
     });
-}
+})
 ```
 
-https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
+Every trait method has a default, so override only what you need. `configure` adjusts history
+encryption and other settings.
+
+### Root view
+
+`resources/views/app.html`:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        {{ vite_react_refresh() }}
+        {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
+        {{ inertia_head }}
+    </head>
+    <body>
+        {{ inertia }}
+    </body>
+</html>
+```
+
+| Tag | Renders |
+|---|---|
+| `{{ inertia }}` | The mount element |
+| `{{ inertia_head }}` | Page head metadata |
+| `{{ page }}` | `component`, `props`, `url`, `version` |
+| `{{ vite(..) }}` | Asset tags for Vite entries |
+| `{{ vite_react_refresh() }}` | React Fast Refresh under the dev server |
+
+### Props
 
 ```rust
-use laravel::inertia::{self, Page, props};
+inertia::render(
+    "Users/Show",
+    props! { user, can_edit => true, "auth.permissions" => ["edit"] },
+)
+```
 
-pub async fn show() -> Page {
-    inertia::render("Users/Show", props! { name => "Taylor" })
+`props!` accepts bare variables (borrowed, still usable afterwards) and `name => value` pairs
+(owned unless you pass `&value`). Quote keys that aren't Rust identifiers, including dot paths.
+`if` / `else if` / `else` / `if let` blocks include props conditionally — a false branch **omits**
+the prop rather than sending `null`. Any `Serialize` struct also works instead of `props!`.
+
+Prop helpers: `inertia::defer(async { .. })` (fetched in a background request after mount),
+`inertia::lazy`, `inertia::once`, `inertia::optional`, `inertia::on` (live), `inertia::null()`.
+
+### Forms, errors, flash
+
+Validation errors arrive in the `errors` prop; `Redirect::back().with("status", "..")` flashes a
+message. Inertia turns `302` into `303` after `PUT`/`PATCH`/`DELETE` automatically. Call
+`inertia.clear_history()` on logout so the back button can't reveal a cached page.
+
+### SSR
+
+```ini
+INERTIA_SSR=true
+```
+
+```shell
+npm run build:ssr
+node bootstrap/ssr/app.js
+```
+
+If the SSR server is unreachable or a page fails, Laravel falls back to client-side rendering.
+Enable DevTools with `INERTIA_DEVTOOLS_ENABLED=true` (records only when `APP_ENV=local` over
+loopback).
+
+## Views
+
+```rust
+use laravel::prelude::*;
+use laravel::view::View;
+
+pub async fn show() -> View {
+    view("greeting", data! { name => "James" })
 }
 ```
 
-https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
+```html
+<!-- resources/views/greeting.html -->
+<html>
+    <body>
+        <h1>Hello, {{ name }}</h1>
+    </body>
+</html>
+```
 
-Head merged into a handler (`no_run` example, verbatim):
+A view is an `.html` file under `resources/views`, named by its path without the extension. For a
+view with no data pass `()`: `view("about", ())`. Static pages skip the handler entirely with
+`route.view("/about", "about")`.
+
+Sharing data globally, in `src/app.rs`:
+
+```rust
+.with_views(|views, config| {
+    views.share("support_email", config.mail.from.email());
+})
+```
+
+Per-request data goes through `laravel::view::share("user", user)` inside a middleware — only
+views rendered during that request see it.
+
+## Templates
+
+Views use Jinja syntax rendered by MiniJinja (the `minijinja` feature, on by default). Every value
+is HTML-escaped automatically.
+
+- `{{ value }}` escapes; `{{ value|safe }}` doesn't — never mark user data safe.
+- `{% if %}`, `{% elif %}`, `{% else %}`, `{% endif %}`, `{% for %}` with `loop.index`,
+  `loop.first`, `loop.last`.
+- `{% extends "layouts.app" %}` + `{% block content %}..{% endblock %}` for layouts;
+  `{% include "partials.nav" %}` for partials.
+- `{% macro field(name) %}..{% endmacro %}` + `{% import %}` for components.
+- Filters: `upper`, `lower`, `title`, `capitalize`, `trim`, `length`, `default`, `join`,
+  `replace`, `truncate`, `round`, `abs`, `first`, `last`, `sort`, `reverse`, `escape`, `safe`,
+  `urlencode`, `json`.
+
+Laravel helpers available in templates:
+
+| Helper | Does |
+|---|---|
+| `{{ vite("resources/js/app.tsx") }}` | Asset tags |
+| `{{ route('name', params) }}` / `{{ url('/path') }}` | URLs |
+| `{{ head() }}` | Rendered head metadata |
+| `{{ csrf_field() }}` | Hidden CSRF input |
+| `{{ error('title') }}` | First validation error for a field |
+| `{{ old('title', '') }}` | Previous input |
+| `{{ session('status') }}` | Session value |
+
+## Head metadata
 
 ```rust
 use laravel::head::{self, Head, OgImage, OgType};
-use laravel::view::{View, view};
 
-pub async fn show() -> View {
-    head::merge(
-        Head::new()
-            .title("Hello World")
-            .description("The first post.")
-            .og_type(OgType::Article)
-            .og_image(OgImage::new("https://example.com/hero.jpg").alt("A sunrise").size(1200, 630)),
-    );
-
-    view("posts.show", ())
-}
+head::merge(
+    Head::new()
+        .title("Hello World")
+        .description("The first post.")
+        .og_type(OgType::Article)
+        .og_image(OgImage::new("https://example.com/hero.jpg").alt("A sunrise").size(1200, 630)),
+);
 ```
 
-https://docs.rs/laravel-rust/0.1.1/laravel/head/index.html
+`Head` covers title, description, canonical URL, robots, Open Graph, Twitter cards, icons,
+resource hints, alternates, feeds, custom tags, and JSON-LD. Layouts render it with `{{ head() }}`
+or `{{ inertia_head }}`.
 
-## Configuration
+Precedence, lowest to highest: app name as title → app defaults → route head → handler/middleware
+merge → error-page status reason → app error metadata. Single values: highest wins. Repeatable
+values are keyed, so the same key replaces in place.
 
-Feature flags (docs.rs feature page; `inertia` and `minijinja` are the crate's two default features):
+## Images
 
-- `inertia` (default) — enables `laravel::inertia`; pulls `inertia-laravel-rust ^0.1.0` and the `inertia` feature of the sub-crates.
-- `minijinja` (default) — enables the built-in `MiniJinja` engine for `.html` views; pulls `minijinja ^2`. The `view` docs state the engine "needs the `minijinja` feature". No feature flags are documented for `head` or `embed` on the fetched pages.
+`laravel::image` handles image loading and resizing; see the guide for the supported formats and
+the pipeline API.
 
-Inertia runtime behavior (from module docs):
-
-- First visit renders the root view `app` at `resources/views/app.html`; assets come from Vite; the asset version is a hash of Vite's build manifest.
-- SSR: on when `config::inertia::Inertia::ssr` is set, e.g. `INERTIA_SSR=true`.
-
-https://docs.rs/laravel-rust/0.1.1/laravel/inertia/index.html
-
-No env vars or config flags are documented on the fetched `view`, `head`, or `embed` pages; templates live under `resources/views` and engines are registered through `ViewConfig` (patterns above; derived from documented signatures).
+Guides: <https://laravel.com/rust/docs/inertia> ·
+<https://laravel.com/rust/docs/views> ·
+<https://laravel.com/rust/docs/templates> ·
+<https://laravel.com/rust/docs/head> ·
+<https://laravel.com/rust/docs/images>

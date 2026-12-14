@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Assert that a laravel-rust app enables a database driver feature.
 # Enabling `database` without one of sqlite/postgres/mysql is a compile error:
-# https://docs.rs/laravel-rust/0.1.1/laravel/#features
+# https://laravel.com/rust/docs/installation
 #
 # Usage: check_features.sh [path/to/Cargo.toml]
 set -euo pipefail
@@ -29,6 +29,6 @@ Enable exactly one: database-sqlite | database-postgres | database-mysql
 (enabling bare `database` is a compile error).
 
 [dependencies]
-laravel-rust = { version = "0.1", features = ["database-sqlite"] }
+laravel-rust = { version = "0.3", features = ["database-sqlite"] }
 EOF
 exit 1
