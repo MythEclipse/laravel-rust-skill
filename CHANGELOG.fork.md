@@ -4,6 +4,32 @@ Changes made in this fork (`MythEclipse/laravel-rust-skill`) on top of upstream
 (`rizalaslams/laravel-rust-skill`). Upstream has no changelog of its own, so this file covers
 only what the fork changes.
 
+## [Unreleased]
+
+### Changed
+
+- Every reference file deepened against its source guide so that documented features are no
+  longer missing. Line counts before → after: `models-db` 350 → 2337, `routing-http` 370 →
+  1984, `auth-sessions` 331 → 1558, `mail-notifications` 240 → 1121, `console-scheduling` 235 →
+  1001, `views-frontend` 224 → 956, `validation` 294 → 852, `testing` 215 → 755, `packages`
+  98 → 567, `getting-started` 246 → 548, `logging-tracing` 79 → 402. 14 files, 12,879 lines.
+
+### Added
+
+- Nothing new since `v0.2.0`; this release completes the existing files.
+
+### Fixed
+
+- Three claims carried over from the old files that the 0.3.0 guides contradict:
+  - `in_tz` is not a scheduler method and there is no `timezone()` or `run_in_background()`.
+    `scheduling.md` uses `in_tz` only as a predicate on `laravel::now()`; the documented
+    answer is that schedules are UTC and local time belongs in a `when` predicate.
+  - `Str` has `pad_start`/`pad_end`/`word_wrap`/`resembles`, not `pad_left`/`pad_right`/
+    `wrap`/`is_match`/`contains_all`.
+  - `Lottery::fix` takes an ordered result list, `fix([true, false])`.
+- A sentence in `logging-tracing.md` claiming channels skip errors a console command already
+  printed; it appears in none of `logging.md`, `console.md` or `errors.md`.
+
 ## [0.2.0] — 2026-12-14
 
 Retargeted the skill from laravel-rust 0.1.1 (docs.rs module pages) to laravel-rust **0.3.0**
