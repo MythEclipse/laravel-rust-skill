@@ -12,6 +12,11 @@ Retargeted the skill from laravel-rust 0.1.1 (docs.rs module pages) to laravel-r
 
 ### Added
 
+- `references/architecture.md` — the `container` and `context` guides, which had no reference
+  file at all: registering services (`singleton`, `bind`, `instance`, `singleton_as`), trait
+  contracts behind `Inject<dyn Trait>`, `#[singleton]`/`#[bind]` attributes, resolving,
+  singletons and shared state, the context (`add`/`get`, hidden values), `once`/`once_for`
+  memoization, and context across spawned tasks.
 - `references/logging-tracing.md` — `tracing` macros, `LOG_*` channels, `opentelemetry` feature
   and `OTEL_*` export.
 - `references/packages.md` — `ServiceProvider` lifecycle (`config`/`register`/`boot`), what
@@ -25,19 +30,29 @@ Retargeted the skill from laravel-rust 0.1.1 (docs.rs module pages) to laravel-r
 - Every reference file rewritten against 0.3.0, regrouped by task and linked to the official
   guide it mirrors instead of docs.rs module pages.
 - `SKILL.md` — 0.3.x compatibility line, crate-version and content-verified pins, a
-  "trust the crate's bundled `docs/`, not the `0.x` branch" rule, and 13-row reference table.
+  "trust the crate's bundled `docs/`, not the `0.x` branch" rule, and a 14-row reference table.
 - `README.md` — corrected the "source repository is private" claim (`github.com/laravel/rust-framework`
   is public as of 2026-12-14), replaced the docs.rs version policy with the crate-bundled
-  `docs/` policy, and expanded the reference table to 13 files.
+  `docs/` policy, and expanded the reference table to 14 files.
 - `UPDATING.md` — update procedure now sources the crate's bundled `docs/` and diffs between
   registry versions, with a note that the `0.x` branch describes unreleased APIs.
 - `scripts/check_features.sh` — bumped the version in its error template from `0.1` to `0.3`.
 - `scripts/verify.sh` + `.hermes/environment.json` — a verification recipe for a repo with no
-  compiler: manifest parses, every reference is version-stamped, the skill discovers, and the
-  feature check accepts a driver while rejecting its absence.
+  compiler: manifest parses, every reference is version-stamped, every reference is reachable
+  from `SKILL.md`'s table, every linked guide is a real crate guide, and the feature check
+  accepts a driver while rejecting its absence.
 
 ### Fixed
 
+- `views-frontend.md` claimed an `images` guide. `docs/images/` in the crate is an asset
+  directory holding two `.webp` files used by the mail and slack guides, and
+  `/rust/docs/images` returns 404 — the claim and its link are gone.
+- `SKILL.md` and `README.md` listed `documentation` as a covered guide; `docs/documentation.md`
+  is the index and `/rust/docs/documentation` returns 404. `docs/upgrade.md` is likewise not
+  published, so both are now described as crate-only files rather than linked.
+- `scripts/verify.sh` counted every entry in `docs/` as a guide, so the `images/` directory
+  registered as guide number 71 and a dead link to it passed. The list is built from
+  `find -maxdepth 1 -name '*.md'` (70 guides), and a planted dead link now fails the run.
 - `metadata.json` — `upstream.docs` pointed at `docs.rs/laravel-rust/0.1.1`; now points at the
   official guides, with the bundled `docs/` recorded as the verified source.
 - Dropped claims that do not exist in 0.3.0: the 1,000-field validation limit and the
