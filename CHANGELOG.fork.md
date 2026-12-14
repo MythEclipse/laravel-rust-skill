@@ -1,0 +1,53 @@
+# Changelog — fork
+
+Changes made in this fork (`MythEclipse/laravel-rust-skill`) on top of upstream
+(`rizalaslams/laravel-rust-skill`). Upstream has no changelog of its own, so this file covers
+only what the fork changes.
+
+## [0.2.0] — 2026-12-14
+
+Retargeted the skill from laravel-rust 0.1.1 (docs.rs module pages) to laravel-rust **0.3.0**
+(the `docs/` folder shipped inside the published crate, which is what
+<https://laravel.com/rust/docs> renders).
+
+### Added
+
+- `references/logging-tracing.md` — `tracing` macros, `LOG_*` channels, `opentelemetry` feature
+  and `OTEL_*` export.
+- `references/packages.md` — `ServiceProvider` lifecycle (`config`/`register`/`boot`), what
+  `register` can add, `with_providers` registration order, and the `--no-default-features` rule
+  for packages.
+- Verification header on every reference file naming the crate version and date.
+- `docs-bundled` and `source` keys in `metadata.json`.
+
+### Changed
+
+- Every reference file rewritten against 0.3.0, regrouped by task and linked to the official
+  guide it mirrors instead of docs.rs module pages.
+- `SKILL.md` — 0.3.x compatibility line, crate-version and content-verified pins, a
+  "trust the crate's bundled `docs/`, not the `0.x` branch" rule, and 13-row reference table.
+- `README.md` — corrected the "source repository is private" claim (`github.com/laravel/rust-framework`
+  is public as of 2026-12-14), replaced the docs.rs version policy with the crate-bundled
+  `docs/` policy, and expanded the reference table to 13 files.
+- `UPDATING.md` — update procedure now sources the crate's bundled `docs/` and diffs between
+  registry versions, with a note that the `0.x` branch describes unreleased APIs.
+- `scripts/check_features.sh` — bumped the version in its error template from `0.1` to `0.3`.
+
+### Fixed
+
+- `metadata.json` — `upstream.docs` pointed at `docs.rs/laravel-rust/0.1.1`; now points at the
+  official guides, with the bundled `docs/` recorded as the verified source.
+- Dropped claims that do not exist in 0.3.0: the 1,000-field validation limit and the
+  `flatten`/`deserialize_with` input attributes.
+- Documented the 0.3.0 breaking changes: CSRF failure is `403` with `TokenMismatch` and
+  `X-CSRF-Error: token-mismatch` (not `419 Page Expired`), and `Ulid::new()` is now
+  `laravel::str::ulid()`.
+
+### Notes
+
+- Non-trivial examples (throttled login, model + `Authenticatable`, notification channels,
+  queued job options, workflow steps, console command, schedule) were compile-checked against
+  `laravel-rust 0.3` with `cargo build`.
+- Compile-checking surfaced a constraint now stated explicitly in `references/mail-notifications.md`:
+  a notifiable must implement `ReceivesSms` for any notification that has an `sms` method —
+  otherwise the send does not compile.
