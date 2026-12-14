@@ -28,6 +28,21 @@ frontmatter `name`), e.g.:
 cp -r skills/laravel-rust ~/.claude/skills/laravel-rust
 ```
 
+To track this checkout instead of copying it, symlink the folder. Edits, pulls and
+new reference files then show up in the harness with no reinstall:
+
+```bash
+# Hermes
+ln -s "$PWD/skills/laravel-rust" ~/.hermes/skills/laravel-rust
+# Claude Code / Codex / anything reading .agents
+ln -s "$PWD/skills/laravel-rust" ~/.agents/skills/laravel-rust
+```
+
+Hermes resolves the link (its `skills list` shows it, `skill_view` reads through it,
+and `references/` is enumerated from the target), so `git pull` in this repo is the
+whole update. Keep the link target absolute or relative to the link's own directory —
+a link that points at a moved checkout silently disappears from the skill list.
+
 | Harness | Project scope | Global |
 |---|---|---|
 | Claude Code | `.claude/skills/` | `~/.claude/skills/` |
