@@ -4,7 +4,42 @@ Changes made in this fork (`MythEclipse/laravel-rust-skill`) on top of upstream
 (`rizalaslams/laravel-rust-skill`). Upstream has no changelog of its own, so this file covers
 only what the fork changes.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-19
+
+Retargeted the skill from laravel-rust 0.3.0 to laravel-rust **0.4.0** (released 2026-12-16),
+verified against the `docs/` bundled in the published 0.4.0 crate and its `docs/upgrade.md`.
+
+### Added (0.4.0)
+
+- `validation.md` — array choices (`one_of(["draft", "published"])`, enum variants directly),
+  conditional rules matching any array value, whole-array compare with `json!([1, 2])`.
+- `auth-sessions.md` — `auth.attempt(..).throttle(limit)`, `LoginThrottled`, `auth.via_remember()`,
+  fallback guards / optional authentication, logout current/other devices, dynamic social-login
+  `Credentials`.
+- `models-db.md` — `with_where`/`with_required`/`with_required_where`/`with_count_where`/`load_where`,
+  `attach_missing`, `first_or_fail`/`find_or_fail`, `eq_if_some`/`contains_if_some`/`db::any_present`,
+  `without_limit`/`without_offset`, transaction observers, `db::in_transaction()`, short-lived
+  password providers, `timestamp_tz`/`timestamps_tz`/`soft_deletes_tz`, lowercase `laravel::str::Ulid`,
+  `chunk_by_id` on UUID/ULID/string keys, scoped-binding `500` rule, `load_where` name clash.
+- `queues-workflows.md` — unique jobs (`#[job(unique)]`, `unique_for`, `unique_id`), batch-job test
+  assertions, `JobProcessed` error field, `workflow::runs()`/`workflow::retry()`, `event::has_listeners`,
+  `laravel event:list`, Reverb middleware, `queue:clear` confirmation.
+- `console-scheduling.md` — isolatable commands, `console.search` + `expects_search`,
+  `confirm_to_proceed`.
+- `packages.md` — `providers()` for nested service providers, custom registrar builders.
+- `logging-tracing.md` — Sentry `SpanLayer`/`LogLayer` setup, `continue_incoming_traces(false)`.
+- `storage-cache-search.md` — S3 `AWS_PREFIX`/`prefix`/`connect_timeout`/`timeout`, `storage::path`,
+  temporary download URLs, `temporary_upload_url_with_type`, Typesense `TYPESENSE_EMBEDDING_API_KEY`,
+  `try_join!` without `.send()`.
+- `views-frontend.md` — `with_value` MiniJinja values, `INERTIA_DEVTOOLS_HOSTS`.
+- `routing-http.md` — `request.bound()`, error backtraces/`frames()`, JSON error formatting with
+  `errors::public_message`/`with_body`/`response.error()`, `rate_limit::attempt`/`clear`.
+- `testing.md` — `assert_redirect_to_route`, `assert_see_text*`, `bytes()`, header-value substring.
+- `architecture.md` — `context::on_finish` / `on_finish_for` finish callbacks.
+- `mail-notifications.md` — `assert_sent_to`/`assert_queued_to`.
+- `getting-started.md` — v0.4.0 breaking-changes summary, `SERVER_BODY_TIMEOUT`, `env.get::<String>`.
+- Verification headers added to `recipes.md` and `migrating-existing-service.md`; `scripts/verify.sh`
+  now checks the `0.4.0` pin and uses `$crate` in its header message.
 
 ### Changed
 
