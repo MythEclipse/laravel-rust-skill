@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Database, queries, and models
 
@@ -18,7 +18,10 @@ Official guides: `database`, `queries`, `pagination`, `schema`, `migrations`, `s
 - ❌ Reading `post.comments` without loading it. ✅ Relationships are never lazy-loaded; `.with(Post::comments)` or `post.comments()` — an unloaded field panics.
 - ❌ `HasOne<Profile>` / `BelongsTo<User>` when the row may be missing. ✅ `HasOne<Option<Profile>>` / `BelongsTo<Option<User>>` — loading a non-optional one errors.
 - ❌ Passing untrusted input as a column name to `select`/`order_by`. ✅ Quote names and allowlist user-supplied columns; quoting prevents injection, not data exposure.
-- ❌ `table.timestamp_tz`/`timestamps_tz`/`soft_deletes_tz`. ✅ Those exist only on the `0.x` branch — **not** in 0.3.0.
+- ❌ Naming a `#[model]` field or method `load_where`. ✅ Since 0.4.0 `#[model]` generates a `load_where` relationship loader; rename the field and map the column with `#[column("load_where")]`.
+- ❌ `table.timestamp_tz`/`timestamps_tz`/`soft_deletes_tz` in 0.3. ✅ They arrived in 0.4.0 (`timestamp with time zone` on PostgreSQL, same as `timestamp` elsewhere).
+- ❌ A scoped nested binding between unrelated models. ✅ Since 0.4.0 a nested `{child:key}` or `scope_bindings` route whose bound models have no relationship answers `500` naming both models — add the relationship or call `.without_scoped_bindings()`.
+- ❌ `required_if(ids, [1, 2])` to compare a whole array. ✅ Arrays in conditional rules match any value since 0.4.0; use `required_if(ids, json!([1, 2]))`.
 - ❌ Editing or renaming a migration that has already run. ✅ Migrations are forward-only; write a new migration (`drop_column`, `alter`).
 - ❌ Chaining a custom factory state after `count(n)`. ✅ Call state methods first — `count` returns `Many<T>`, which has no custom methods.
 - ❌ Running `migrate:fresh` against a shared database. ✅ It drops every table and view, including ones created outside Laravel.
@@ -58,12 +61,19 @@ database-assigned value back.
 | Route key | The key | `#[model(route_key = "slug")]` |
 
 Key generation follows the key type: integers are assigned by the database, `Uuid` gets a
-time-ordered v7 on create, `Ulid` gets a ULID, and `String` must be supplied.
+time-ordered v7 on create, `Ulid` gets a ULID, and `String` must be supplied. Since 0.4.0
+`laravel::str::Ulid` is its own lowercase type: generate with `laravel::str::ulid()` (not
+`Ulid::new()`), it displays/serializes/stores lowercase and parses either case, and only
+`laravel::str::Ulid` implements `ModelKey`. Existing uppercase ULID keys on PostgreSQL/SQLite no
+longer match — lowercase them in a migration (`UPDATE posts SET id = lower(id)`, plus referencing
+columns, dropping/re-adding FK constraints around the update).
 
 Supported field types: integers, floats, `Decimal`, `bool`, `String`, `Vec<u8>`, `Timestamp`,
 `civil::{Date,Time,DateTime}`, `Uuid`/`Ulid`, `IpAddr`/`Ipv4Addr`/`Ipv6Addr`, `Json<T>` /
 `serde_json::Value` / `#[derive(db::Json)]`, `#[derive(Enum)]`, `Vector`,
-`Encrypted<T>`, `PasswordHash`, `RememberToken`. Any may be wrapped in `Option<T>`.
+`Encrypted<T>`, `PasswordHash`, `RememberToken`. Any may be wrapped in `Option<T>`. Since 0.4.0
+`create!`, `update!`, and fill structs accept a plain `T` or `&T` for a `Json<T>` column (a form's
+`Vec<String>` fills a `Json<Vec<String>>` column).
 
 Enum and JSON columns:
 
@@ -252,7 +262,9 @@ while let Some(posts) = pages.try_next().await? {
 
 `lazy_by_id` yields one model at a time from the same paged queries, `chunk_by_id_desc` and
 `lazy_by_id_desc` walk keys from highest to lowest, and `chunk` paginates using the query's own
-`order_by`. All chunked methods eager-load relationships requested with `with` per page;
+`order_by`. Since 0.4.0 `chunk_by_id`/`lazy_by_id` support UUID, ULID, and string keys as well
+as integers; a page ending with a `NULL` key returns an error instead of silently skipping rows.
+All chunked methods eager-load relationships requested with `with` per page;
 `cursor` streams individual rows over a single query and therefore cannot eager-load.
 
 #### Ordering
@@ -312,7 +324,10 @@ on the route, the nested `resource!`, or the group. Laravel resolves the scoped 
 relationship matching the pluralized child parameter name (`User::posts`), supporting
 `#[has_one]`, `#[has_many]`, `#[belongs_to_many]`, and through relationships, then falls back to
 the child's `#[belongs_to]` or the sole relationship. Has-one-of-many and filtered relationships
-never scope bindings. Opt a route out with `without_scoped_bindings`.
+never scope bindings. Since 0.4.0, when the handler binds both models and **no** relationship
+connects them, Laravel answers `500` naming both models instead of binding the child unscoped
+(and a hand-written `RouteModel` always fails as a scoped child); a preceding plain (non-model)
+parameter still binds unscoped. Opt a route out with `without_scoped_bindings`.
 
 ### Creating, updating, deleting
 
@@ -411,7 +426,9 @@ let user = User::first_or_create(
 
 `eq` values combined with `&` in the lookup are copied into the insert automatically (the
 trailing `..` tells `create!` the condition supplies them); non-equality clauses only filter.
-`update_or_create` takes the same arguments but updates an existing match.
+`update_or_create` takes the same arguments but updates an existing match. Since 0.4.0 both
+require a lookup condition at compile time, and both pin the initial lookup to the write
+connection.
 
 Chain `.found_or_created()` to learn which happened:
 
@@ -512,7 +529,8 @@ and bulk updates support `order_by` and `limit`, so
 #### Reloading
 
 `fresh` fetches a new `Option<Post>` (or `None` if deleted); `refresh` reloads the model in place
-along with its loaded relationships. `post.update_values(..)` reloads like `refresh`.
+along with its loaded relationships. `post.update_values(..)` reloads like `refresh`. Since 0.4.0
+both read from the write connection so a lagging replica can't return stale data after a write.
 
 ### Serializing models
 
@@ -711,6 +729,20 @@ let posts = Post::query().with((Post::user, Post::comments)).get().await?;  // o
 let users = User::query().with(User::posts.with((Post::comments, Post::tags))).get().await?;
 ```
 
+Since 0.4.0 you can filter an eager load and choose whether models without a match stay in the
+results:
+
+| Method | Which parents appear | Which related rows load |
+|---|---|---|
+| `with_where(User::posts, published)` | All users | Matching posts only |
+| `with_required(User::posts)` | Only users with at least one post | All their posts |
+| `with_required_where(User::posts, published)` | Only users with at least one matching post | Matching posts only |
+
+`with_count_where(User::posts, published)` counts matching rows without loading them, and
+`load_where(User::posts, published)` loads only matching rows for a model or list you already
+hold. A filtered relationship (`has(User::published_posts)`) still works for `has`/`doesnt_have`;
+for eager loading prefer `with_where`/`with_required`.
+
 Constraining an eager load passes a closure to the relationship's `query`. `limit`/`offset` apply
 per parent, so always include an `order_by`:
 
@@ -745,7 +777,10 @@ let users = User::query()
 and join-row columns. One field can hold several computed aggregates at once.
 
 `load` and `load_missing` attach relationships to models you already hold (`load` always queries
-and replaces; `load_missing` skips what is already loaded, at every nesting level).
+and replaces; `load_missing` skips what is already loaded, at every nesting level); `load_where`
+(0.4.0) loads only the related rows matching a condition. `load`/`load_missing`/`load_count` and
+the other aggregate loaders query each model's own connection when a list mixes models from
+several connections (fixed in 0.4.0).
 `load_count`, `load_exists`, `load_sum`, `load_max`, `load_min`, and `load_avg` mirror the `with_*`
 methods, and also work on an already-loaded relationship field
 (`user.posts.load_count(Post::comments)`). A count from `with_count` does not mark the
@@ -783,10 +818,12 @@ post.tags().attach((&rust, db::values! { pinned: true })).await?;
 post.tags().update_join_row(&rust, db::values! { pinned: true }).await?;
 ```
 
-`attach` takes a model, a key, or an array/`Vec`/slice of either. `sync` attaches missing IDs and
-detaches links omitted from the list; `toggle` flips each link. Both return `SyncChanges` with
-`attached`, `detached`, and `updated` keys. `attach`/`toggle` write extra columns on new rows
-while `sync` also updates them on retained rows.
+`attach` takes a model, a key, or an array/`Vec`/slice of either. `attach_missing` (0.4.0) adds
+only the links that aren't there yet and keeps existing ones (join-row values are written on new
+rows and existing links for the keys you pass). `sync` attaches missing IDs and detaches links
+omitted from the list; `toggle` flips each link. `attach_missing`, `sync`, and `toggle` return
+`SyncChanges` with `attached`, `detached`, and `updated` keys. `attach`/`toggle` write extra
+columns on new rows while `attach_missing` and `sync` also update them on existing rows.
 
 ### Join-row models
 
@@ -934,24 +971,26 @@ let users: Vec<User> = active.order_by("id").limit(20).get().await?;
 |---|---|
 | `get::<T>()` | `Vec<T>` |
 | `first::<T>()` | `Option<T>` |
+| `first_or_fail::<T>()` | The first row, or `404` when none matches (0.4.0) |
 | `find::<T>(id)` | `Option<T>` |
+| `find_or_fail::<T>(id)` | The row by id, or `404` when missing (0.4.0) |
 | `sole::<T>()` | The only row — 404 if none, 500 if several |
 | `value::<T>(column)` | One column of the first row |
 | `pluck::<T>(column)` | One column of every row |
 | `exists()` | `bool` |
 
-Specify the row type with an annotation or turbofish (`first::<User>()`). Turn a missing row into
-a `404` with `.or_abort(404)?`. Tuples decode selected columns in order:
-`get::<(String, String)>()`.
+Specify the row type with an annotation or turbofish (`first::<User>()`). Since 0.4.0
+`first_or_fail()`/`find_or_fail(id)` turn a missing row into a `404`; `.or_abort(404)?` still works.
+Tuples decode selected columns in order: `get::<(String, String)>()`.
 
 Aggregates: `count()` → `u64`, `avg(column)` → `Option<f64>`, and `min`/`max`/`sum` generic over
 the decoded type returning `Option<T>`. A `sum` of integers decodes into `i64` or `Decimal`, a sum
 of decimals into `Decimal`. Count distinct values with `col("user_id").count_distinct()`.
 
-Chunking: `chunk_by_id::<T>(size, "id")` streams pages ordered by an integer key, each starting
-after the previous page's last key, so the loop may update or delete as it goes (the query must
-select the key column; pass `col("id").desc()` to walk backwards). `lazy_by_id` yields one row at
-a time from the same pages. `chunk(size)` pages with limit/offset instead and needs an
+Chunking: `chunk_by_id::<T>(size, "id")` streams pages ordered by a unique non-null key (integer,
+UUID, ULID, or string since 0.4.0), each starting after the previous page's last key, so the loop
+may update or delete as it goes (the query must select the key column; pass `col("id").desc()` to
+walk backwards; a page ending with a `NULL` key errors). `lazy_by_id` yields one row at a time from the same pages. `chunk(size)` pages with limit/offset instead and needs an
 `order_by` — use it only when the loop doesn't change which rows match. `cursor` streams every
 row of one query and holds its connection until the stream ends.
 
@@ -1004,12 +1043,19 @@ Combine with `&`, `|`, `!` — precedence matches SQL, so `a & b | c` is `(a and
 Multiple `filter` calls are ANDed and each is parenthesised, so an `|` inside one call can never
 bypass another call's constraints. A condition is a value, so you may name it, pass it, or build
 it in a loop; `db::any` and `db::all` combine lists, and `filter` skips `None`. Note `db::any` of
-no conditions matches no rows while `db::all` of none matches every row:
+no conditions matches no rows while `db::all` of none matches every row.
+
+Since 0.4.0 optional filters skip missing values: `eq_if_some(value)` and `contains_if_some(value)`
+return `None` (skipped by `filter`) when the value is `None`, and `db::any_present([..])` joins
+conditions with `or` and skips the whole group when none apply:
 
 ```rust
 let users = db::table("users")
-    .filter(search.role.as_deref().map(|role| col("role").eq(role)))
-    .when(!terms.is_empty(), |query| query.filter(db::any(terms)))
+    .filter(col("role").eq_if_some(search.role))
+    .filter(db::any_present([
+        col("name").contains_if_some(search.name),
+        col("email").contains_if_some(search.email),
+    ]))
     .get()
     .await?;
 ```
@@ -1092,7 +1138,8 @@ let busy_days = db::table("orders")
 ```
 
 `for_page(page, per_page)` sets limit and offset at once from 1-based page numbers:
-`db::table("users").order_by("id").for_page(3, 15); // limit 15 offset 30`.
+`db::table("users").order_by("id").for_page(3, 15); // limit 15 offset 30`. Since 0.4.0
+`without_limit()` and `without_offset()` remove a limit or offset the query already carries.
 
 ### Conditional clauses
 
@@ -1335,6 +1382,7 @@ Table options, honored by MySQL and MariaDB (others ignore what they don't suppo
 | `timestamp` | A moment in time, written in UTC |
 | `timestamps()` | Nullable `created_at` and `updated_at` |
 | `soft_deletes()` | Nullable `deleted_at` |
+| `timestamp_tz`, `timestamps_tz()`, `soft_deletes_tz()` | Time zone-aware timestamps (0.4.0): `timestamp with time zone` on PostgreSQL, same as `timestamp` elsewhere |
 | `year` | A year |
 | `binary` | Binary data |
 | `uuid`, `ulid` | A UUID or ULID |
@@ -2030,9 +2078,10 @@ Paginators implement `Serialize`, encoding items under `data` beside the metadat
 `last_page_url`, `prev_page_url`, `next_page_url`, and `links` (each `{url, label, page, active}`).
 `links` includes the first two pages, three on each side of the current one, and the last two,
 inserting `{"url": null, "label": "...", "active": false}` for gaps; `on_each_side(1)` narrows
-that to one per side. `SimplePaginator` omits `last_page`, `last_page_url`, `links`, and `total`;
-`CursorPaginator` serializes `data`, `path`, `per_page`, `next_cursor`, `next_page_url`,
-`prev_cursor`, and `prev_page_url`.
+that to one per side. `SimplePaginator` omits `last_page`, `last_page_url`, `links`, and `total`
+(and includes `current_page_url` since 0.4.0); `CursorPaginator` serializes `data`, `path`,
+`per_page`, `next_cursor`, `next_page_url`, `prev_cursor`, and `prev_page_url`. `map` keeps the
+pagination metadata and links while replacing each item in `data` (e.g. with a summary struct).
 
 In a view, loop the `links` array and mark each label `| safe` so the HTML entities in "Previous"
 and "Next" render; extract that markup into a template macro when several views use it. With
@@ -2094,6 +2143,12 @@ across instances below the server's limit) and another connection's with
 `acquire_timeout`, `idle_timeout`, or `max_lifetime` (`.acquire_timeout(5.seconds())`). Pools open
 lazily on the first query, so an unreachable database doesn't stop the application booting.
 
+Short-lived passwords (0.4.0): give a `ConnectionConfig` a `.password_provider(|request| async move { .. })`
+instead of putting an expiring password in `DATABASE_URL` (RDS/Aurora IAM tokens, rotating
+secrets). It runs each time a physical connection opens, with the connection's host, port, and
+username, inside `acquire_timeout`; each reader/writer host gets its own request. For MySQL IAM
+add `enable_cleartext_plugin=true` to the URL alongside TLS. SQLite refuses a provider.
+
 ### Time precision
 
 Connections store timestamps, date-times, and times with microsecond precision (6 fractional
@@ -2111,6 +2166,11 @@ PostgreSQL keeps its default `plan_cache_mode` (`auto`); force custom plans per 
 `initialize("SET plan_cache_mode = 'force_custom_plan'")` if a skewed column, partial index, or
 `LIKE` prefix degrades. Through a transaction-mode pooler such as PgBouncer, add
 `statement_cache_capacity=0` to the URL or call `.statement_cache_capacity(0)` on `PostgresOptions`.
+PostgreSQL connections cache prepared statements by SQL text and parameter types, retry once
+outside a transaction when DDL invalidates a plan (`0A000`/`26000`), and bind native `ENUM`
+columns from Rust strings/`#[derive(Enum)]` without casts. Because string, `Ulid`, JSON, and
+`Vector` bindings let PostgreSQL infer their type, raw SQL that gives no hint (e.g.
+`concat('%', $1, '%')` or `($1 IS NULL OR status = $2)`) needs an explicit cast like `$1::text`.
 
 ### Raw queries
 
@@ -2190,13 +2250,25 @@ together — the session, cache, and queue stores, the `unique`/`exists` validat
 awaited listeners all participate.
 
 Calling `db::transaction` inside another creates a savepoint: the inner failure rolls back only its
-own writes. A few queries behave differently inside a transaction:
+own writes. `db::in_transaction()` (0.4.0) reports whether the default connection has an open
+transaction (or call `in_transaction()` on a connection). Since 0.4.0 writable SQLite connections
+use `BEGIN IMMEDIATE`, taking the write lock when the transaction begins. A few queries behave
+differently inside a transaction:
 
 - A query from a `task::spawn` task fails, because the task could outlive the transaction.
-- To write something that must survive a rollback, use `db::default_connection()?.outside_transaction()`.
+- To keep an audit entry even if the transaction rolls back, write it with
+  `db::default_connection()?.outside_transaction()`; on SQLite write it before or after the
+  transaction instead, because the transaction already holds the write lock.
 - On MySQL and SQLite a query inside an `each` closure fails, because the cursor holds the
   transaction's connection — read with `select` first.
 - MySQL commits when it runs a statement that changes a table, so keep schema changes out.
+
+Observing a transaction (0.4.0): call `db::observe_transaction()` inside a transaction (or
+`transaction.observe()` on a manual transaction) to get a `TransactionObserver` whose
+`wait().await` resolves to `TransactionOutcome::{Committed, RolledBack, Unknown}` after the
+transaction ends (e.g. in a `task::background` task for metrics or an audit log). `outcome()`
+polls without waiting. Don't await it inside the transaction it observes; `observe_transaction()`
+returns `None` outside a transaction.
 
 `transaction_with_attempts(3, async |tx| { .. })` retries a closure on a deadlock or MySQL/SQLite
 lock wait timeout, up to the given total attempts. Each attempt runs a fresh copy, so the closure

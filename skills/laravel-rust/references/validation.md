@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Validation
 
@@ -11,7 +11,8 @@ Official guide: `validation`.
 - ❌ `Option<T>` to detect "field not sent". ✅ Use `Sometimes<T>` for JSON `PATCH`/Inertia partial forms — `Option` can't tell absent from empty.
 - ❌ `f64` for money. ✅ `laravel::numeric::Decimal` — exact, never rounded.
 - ❌ Comparing numeric fields with a literal (`gte(5)`). ✅ `gt/gte/lt/lte` name another **field**; use `min_value`/`max_value`/`between` for literals.
-- ❌ `one_of("Published")` for an enum. ✅ Rules compare the Serde name, so write `one_of("published")`.
+- ❌ `one_of("draft", "published")` (unbracketed choices). ✅ Since 0.4.0 the choices are an array: `one_of(["draft", "published"])`; for an enum pass the variants directly — `one_of([Visibility::Draft, Visibility::Published])` — and rules compare the Serde names (`"published"`).
+- ❌ `required_if(ids, [1, 2])` to compare an entire array. ✅ Since 0.4.0 an array/vec/slice in a conditional rule means "any of these values"; compare a whole array with `required_if(ids, json!([1, 2]))`.
 - ❌ Forgetting `#[serde(default)]` on an optional `bool` checkbox. ✅ An unchecked checkbox isn't submitted at all, so it fails `required`.
 - ❌ Validating a `String` with `exists(Category::id)`. ✅ The field type must match the column type — it won't compile otherwise.
 - ❌ `unique` / `current_password` inside a hand-written `Validate` impl. ✅ They read the request (route params, logged-in user); run them through `Valid<T>` in a handler.
@@ -104,7 +105,7 @@ struct skips every `Missing` field, so those columns keep their current values.
 ```rust
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
-pub enum Visibility { Draft, Published }
+pub enum Visibility { Draft, Published, Archived }
 
 #[derive(Clone, Copy, Debug, Deserialize, Newtype)]
 pub struct CategoryId(i64);
@@ -113,13 +114,17 @@ pub struct CategoryId(i64);
 pub struct StorePost {
     #[validate(required, max_length(255))]
     title: String,
-    visibility: Visibility,           // accepts "draft" / "published" only
+    #[validate(one_of([Visibility::Draft, Visibility::Published]))]
+    visibility: Visibility,           // "published" passes, "archived" fails
     #[validate(min_value(1))]
     category_id: CategoryId,
 }
 ```
 
-A `Newtype` wrapper accepts and validates the same input as the type it wraps.
+Pass the allowed variants to `one_of` (you may also pass variants to `not_one_of`,
+`contains`, `doesnt_contain`, and conditional rules); Laravel compares variants by their Serde
+names, so `visibility=published` decodes to `Visibility::Published`. A `Newtype` wrapper accepts
+and validates the same input as the type it wraps.
 
 `#[transform(lowercase)]` / `#[transform(uppercase)]` normalize casing **before** validation,
 the dynamic `rules` hook, and storage — use it on emails so `unique` behaves the same on
@@ -238,24 +243,95 @@ be sent to log in.
 
 `#[validate(anyone)]` and `#[validate(authenticated)]` cover the two common cases; a guest on an
 `authenticated` type gets the `Authenticate` middleware's response (login redirect, or `401` for
-JSON). A type that also needs `rules` implements `ValidatesRequest` itself, with
-`authorize` returning `request.authenticated()`.
+JSON). A type that also needs dynamic rules does **not** need a hand-written `ValidatesRequest`:
+write an inherent `rules` method and name it in the attribute alongside the authorization —
+`#[validate(authenticated, rules = Self::rules)]` (works with `anyone` or `authorize(...)` too):
 
-To delegate to a policy, name the policy method and pass `route("...")` for each record the
-method takes:
+```rust
+use laravel::validation::{Rule, Rules};
+
+#[laravel::input]
+#[validate(authenticated, rules = Self::rules)]
+pub struct StoreOrder {
+    #[validate(required, min_value(1))]
+    quantity: u32,
+}
+
+impl StoreOrder {
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let product: Product = request.model("product").await?;
+        // add rules that depend on the product's stock...
+        Ok(rules)
+    }
+}
+```
+
+To delegate to a policy, name the policy method and pass `route(...)` for each record the method
+takes:
 
 ```rust
 #[validate(authorize(PostPolicy::update, route("post")))]
 pub struct UpdatePost { /* .. */ }
 ```
 
-A denial gets the policy's response, typically a `403`. For a method without a record, leave out
-the arguments (`authorize(PostPolicy::create)`).
+When the parameter name matches the model's name in snake case (`{post}` for `Post`) you may omit
+it: `#[validate(authorize(PostPolicy::update, route))]`. A denial gets the policy's response,
+typically a `403`. For a method without a record, leave out the arguments
+(`authorize(PostPolicy::create)`).
 
-To add a rule that needs a record the URL names, call `request.model` in `rules` — a missing
-record gives `404`, and the model is found once per request so the handler may also take it as
-an argument. Because the input is decoded before `rules` runs, you may inspect `self` to choose
-rules.
+To add a rule that needs a record the URL names, call `request.model("product")` in `rules` — a
+missing record gives `404`, and the model is found once per request so the handler may also take
+it as an argument. `request.bound()` is the shorthand that derives the parameter from the type's
+snake_case name: `let product: Product = request.bound().await?;`. For a non-model parameter use
+`request.route_as::<i64>("team")?`. Because the input is decoded before `rules` runs, you may
+inspect `self` to choose rules.
+
+## Live validation with Precognition
+
+Laravel Precognition lets Inertia validate fields on the fly as a user fills out a form, using
+the same rules as the real submission. Call `precognitive()` on the route (or group):
+
+```rust
+route.post("/posts", posts::store).precognitive();
+```
+
+When the frontend sends a live validation request (the `Precognition: true` header), Laravel
+matches the route, runs all its middleware, resolves `Valid<T>`, runs authorization and the
+rules for the requested fields, then stops **before** calling the handler. Passing fields get
+`204 No Content`; failing fields get `422` JSON with only those fields' errors. Handler side
+effects and manual `request.validate()` calls never run.
+
+Inertia's `useForm` supports it directly: `form.validate("title")` sends the current values with
+`Precognition-Validate-Only: title`. Use `POST`, `PUT`, or `PATCH` routes. Remember the `rules`
+function still runs during a live check, so `self` may hold defaults for fields not yet filled.
+
+File uploads: Inertia omits file inputs from live validation by default. Declare the field
+`Option<UploadedFile>` and add `Rule::required()` only when `!request.is_precognitive()`; call
+`form.validateFiles()` on the frontend to check files live.
+
+Middleware side effects: in route middleware check `request.is_precognitive()` before recording
+activity; in global middleware (before routing matches) check
+`request.is_attempting_precognition()`, which only sees the header.
+
+Testing:
+
+```rust
+app.post("/posts")
+    .precognitive()
+    .header("Precognition-Validate-Only", "title")
+    .json(json!({ "title": "A day in Kyoto", "body": "" }))
+    .await
+    .assert_successful_precognition();   // 204 + Precognition headers, handler did not run
+
+app.post("/posts")
+    .precognitive()
+    .header("Precognition-Validate-Only", "title")
+    .json(json!({ "title": "", "body": "" }))
+    .await
+    .assert_status(422)
+    .assert_invalid(&["title"])
+    .assert_valid(&["body"]);
+```
 
 ## Validating in a handler
 
@@ -399,8 +475,8 @@ value.
 | `string` | Text. `String` fields have this rule already |
 | `min_length(3)` | Text of at least 3 characters |
 | `max_length(255)` | Text of at most 255 characters |
-| `one_of("draft", "published")` | One of the choices |
-| `not_one_of("admin", "root")` | None of the choices |
+| `one_of(["draft", "published"])` | One of the choices (an array of choices since 0.4.0; enum variants allowed) |
+| `not_one_of(["admin", "root"])` | None of the choices |
 | `confirmed` | The same as the `<name>_confirmation` field |
 | `same(email)` | The same as another field |
 | `different(username)` | Different from another field |
@@ -517,6 +593,7 @@ prohibited field that is also malformed reports both errors.
 #[validate(required, exists(Category::id))]
 #[validate(required, email, unique(User::email, ignore = user))]
 #[validate(required, unique(Team::name, ignore = route("team")))]
+#[validate(required, unique(Team::name, ignore = route))]   // {team} inferred from Team
 #[validate(required, exists(Category::id, filter = Category::archived_at.is_null()))]
 #[validate(required, exists(Label::id, filter = Label::project_id.eq(route::<Project>("project"))))]
 ```
@@ -535,7 +612,8 @@ handler with `invalid!`.
 
 `filter` takes a query-builder condition; combine with `&`, `|`, `!`, and use
 `col("archived_at").is_null()` for a table name. `route::<Project>("project")` compares a column
-with a bound model's key, so a label from another project fails with "The selected
+with a bound model's key — when the route parameter matches the model's snake_case name you may
+write `route::<Project>()` — so a label from another project fails with "The selected
 label_ids.0 is invalid."
 
 `Rule::unique` and `Rule::exists` return builders that chain `.ignore(..)` and `.filter(..)`. A
@@ -601,7 +679,7 @@ Declare such fields as `Option` so they may be absent when their condition doesn
 ```rust
 #[laravel::input]
 pub struct StoreShipment {
-    #[validate(required, one_of("ship", "pickup"))]
+    #[validate(required, one_of(["ship", "pickup"]))]
     delivery: String,
     #[validate(required_if(delivery, "ship"))]
     address: Option<String>,
@@ -609,6 +687,12 @@ pub struct StoreShipment {
     pickup_notes: Option<String>,
 }
 ```
+
+Since 0.4.0 an array, vector, or slice passed to a conditional rule matches **any** value in it:
+`required_if(status, [Status::Shipped, Status::Delivered])` (enum variants work directly). To
+compare a field that is itself an array against a whole array, pass JSON:
+`required_if(ids, json!([1, 2]))`. `prohibited_unless(status, ["shipped", "delivered"])`
+likewise accepts an array.
 
 | Attribute | The field is required, or must be empty |
 |---|---|
@@ -682,13 +766,15 @@ dot notation with the item's position: `items.2.quantity`, `tags.3`. Forms submi
 | `min_items(1)` | Has at least 1 item |
 | `max_items(10)` | Has at most 10 items |
 | `distinct` | Has no duplicate items |
-| `contains("editor")` | Includes every one of the listed values |
-| `doesnt_contain("admin")` | Includes none of the listed values |
+| `contains(["editor", "reviewer"])` | Includes every one of the listed values |
+| `doesnt_contain(["admin", "owner"])` | Includes none of the listed values |
 | `list` | Has keys `0`, `1`, `2`, and so on, in order |
 
 `Option<Vec<T>>` accepts a missing list, and `Vec<Option<T>>` accepts `null` items. `contains`,
 `doesnt_contain`, and `distinct` compare text case-sensitively and untyped JSON values strictly,
 while on numeric or boolean collections they compare decoded values so `"1"` and `1` match.
+When a list exceeds `max_items`, Laravel skips `exists` and `unique` checks for all its items
+(even when the limit is added with a dotted field name or Precognition selects only some items).
 
 ## Custom messages and labels
 
@@ -768,8 +854,9 @@ No registration: a custom rule is any Rust expression (`Slug`, `my_package::Slug
 - `input` — the whole request's input, for fields outside the current object.
 
 `get` and `input` name fields as the request sends them (`"shippingCountry"` under
-`rename_all = "camelCase"`) and return `InputValue`. Return `Ok(())` or
-`Err(field.reject(message))`. Rejection messages fill `:attribute`, `:Attribute`, `:ATTRIBUTE`,
+`rename_all = "camelCase"`) and return `InputValue`. To compare several values in an object,
+`field.value` offers `deserialize::<T>()` to read the object as a Serde struct (numbers sent as
+text from a form decode too). Return `Ok(())` or `Err(field.reject(message))`. Rejection messages fill `:attribute`, `:Attribute`, `:ATTRIBUTE`,
 `:index`, and `:position`; add your own placeholders with a `Message`:
 
 ```rust

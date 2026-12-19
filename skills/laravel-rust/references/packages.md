@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Package development
 
@@ -28,7 +28,7 @@ cargo add laravel-rust --no-default-features
 ```toml
 # Cargo.toml
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
 ```
 
 A package is a standard Rust library crate that depends on `laravel-rust` and integrates through a
@@ -40,11 +40,15 @@ builds `example-package`, which serves inspiring quotes.
 ```rust
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
-use laravel::foundation::ServiceProvider;
+use laravel::foundation::{Providers, ServiceProvider};
 
 pub struct InspireServiceProvider;
 
 impl ServiceProvider for InspireServiceProvider {
+    fn providers(&self, providers: &mut Providers) {
+        // Register additional providers bundled with the package (0.4.0).
+    }
+
     fn config(&self, config: &mut Config, env: &Env) {
         // Register the package's default configuration.
     }
@@ -59,16 +63,20 @@ impl ServiceProvider for InspireServiceProvider {
 }
 ```
 
-All three methods are optional, and Laravel invokes them in order:
+All four methods are optional, and Laravel invokes them in order:
 
-1. **`config`** runs on every provider to register default configuration. Application configuration
+1. **`providers`** (0.4.0) registers additional service providers the package brings along; each
+   added provider's `config`, `register`, and `boot` run right after its parent's.
+2. **`config`** runs on every provider to register default configuration. Application configuration
    runs afterwards, so application settings override package defaults.
-2. **`register`** runs on every provider to bind services, routes, views, commands, and other hooks.
+3. **`register`** runs on every provider to bind services, routes, views, commands, and other hooks.
    Configuration is final at this stage, so you may inspect `app.config()` to decide what to register.
-3. **`boot`** runs once during startup, before serving requests or running commands — for resolving
+4. **`boot`** runs once during startup, before serving requests or running commands — for resolving
    services and startup checks.
 
-`register` cannot resolve services directly, because services are constructed lazily on first use.
+`register` cannot resolve services directly, because services are constructed lazily on first use;
+resolve dependencies inside the service's factory, or in `boot` (which runs after every provider
+has registered).
 
 ### What `register` can add
 
@@ -88,6 +96,50 @@ All three methods are optional, and Laravel invokes them in order:
 | `sessions()`, `cache()`, `mail()`, `queue()`, `features()` | Custom drivers | `with_services` |
 
 Authentication guards are the one thing a package cannot register.
+
+### Registering additional providers (0.4.0)
+
+A package split across feature providers can attach them from `providers` so applications only
+register one entry point:
+
+```rust
+impl ServiceProvider for MonitoringServiceProvider {
+    fn providers(&self, providers: &mut Providers) {
+        providers.add(HealthServiceProvider);
+        providers.add(UptimeServiceProvider);
+    }
+}
+```
+
+Laravel collects every added provider before configuration runs, runs each added provider's
+`config`/`register`/`boot` right after its parent's in the order added, and skips a provider
+whose type is already registered (so a shared provider runs once). Child providers may add more;
+`app.providers()` lists them in execution order.
+
+### Custom registrar builders (0.4.0)
+
+To let packages and the application extend your package during startup, call `app.builder::<T>()`
+inside `register` or `with_services`: it returns `&mut T`, creating `T::default()` on first use
+(`T: Default + Send + Sync + 'static`). Give it a readable name with an extension trait on
+`Registrar`:
+
+```rust
+pub trait RegistersHealthChecks {
+    fn health_checks(&mut self) -> &mut HealthChecks;
+}
+
+impl RegistersHealthChecks for Registrar {
+    fn health_checks(&mut self) -> &mut HealthChecks {
+        self.builder()
+    }
+}
+```
+
+After all providers and `with_services` callbacks run, Laravel registers each builder in the
+container as a singleton of its type (unless the application replaced it with `app.instance`,
+`app.singleton`, or `app.bind`). Resolve it in a factory or `boot`, or inject it with
+`Inject<HealthChecks>`. Call `app.health_checks()` in your own `register` so the builder is
+bound even when the application registers no checks.
 
 ## Configuration
 
@@ -458,7 +510,7 @@ add it under `[dev-dependencies]` so it never reaches applications:
 
 ```toml
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
 ```
 
 A package has no `src/app.rs` or `src/testing.rs`, so define `configure` and `create` helpers in the

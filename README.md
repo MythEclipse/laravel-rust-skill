@@ -8,7 +8,7 @@ applications with the [`laravel-rust`](https://crates.io/crates/laravel-rust) cr
 "Laravel for Rust" by Taylor Otwell, a full-stack Rust web framework on Axum + Tokio + SQLx.
 
 This is a fork of [rizalaslams/laravel-rust-skill](https://github.com/rizalaslams/laravel-rust-skill)
-retargeted at laravel-rust **0.3.0**; see [CHANGELOG.fork.md](CHANGELOG.fork.md) for what changed.
+retargeted at laravel-rust **0.4.0**; see [CHANGELOG.fork.md](CHANGELOG.fork.md) for what changed.
 
 ## Install
 
@@ -85,9 +85,9 @@ by task rather than by module.
 
 ## Version policy
 
-Content verified against the **laravel-rust 0.3.0** crate documentation (the `docs/` folder
+Content verified against the **laravel-rust 0.4.0** crate documentation (the `docs/` folder
 shipped inside the published crate, which is what laravel.com/rust/docs renders) on
-**2026-12-14**. The crate is 0.x — APIs may change between minor releases, and the guides
+**2026-12-19**. The crate is 0.x — APIs may change between minor releases, and the guides
 list breaking changes per release. Each reference file carries a verification header; see
 [UPDATING.md](UPDATING.md) for the mechanical update procedure.
 
@@ -103,7 +103,7 @@ you actually depend on.
 - Not related to `larust.dev` or `portside-labs/laravel-rust` (unofficial projects).
 - The framework's source repository (`github.com/laravel/rust-framework`) is public as of
   2026-12-14. Its `0.x` branch runs ahead of the published crate, so this skill follows the
-  crate's bundled `docs/` instead; content here matches the published 0.3.0 release.
+  crate's bundled `docs/` instead; content here matches the published 0.4.0 release.
 
 ## License
 

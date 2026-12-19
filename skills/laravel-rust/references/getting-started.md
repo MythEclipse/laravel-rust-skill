@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Getting started
 
@@ -234,7 +234,7 @@ fn database(env: &Env) -> Database {
 
     database.add_connection(
         "reporting",
-        ConnectionConfig::new(env.get("REPORTING_DATABASE_URL").unwrap_or_default()),
+        ConnectionConfig::new(env.get::<String>("REPORTING_DATABASE_URL").unwrap_or_default()),
     );
 
     database
@@ -404,6 +404,32 @@ prompt.
 
 ### Breaking changes by release
 
+**v0.4.0** — from `docs/upgrade.md`:
+
+- Validation choices are arrays: `one_of(["draft", "published"])`, `not_one_of([..])`,
+  `contains([..])`, `doesnt_contain([..])`; enum variants may be passed directly
+  (`one_of([Visibility::Draft, Visibility::Published])`). Conditional rules match any value in an
+  array/vec/slice; to compare a whole array use `required_if(ids, json!([1, 2]))`.
+- `#[model]` structs gain a `load_where` method — rename any field/method of that name (keep the
+  column with `#[column("load_where")]`).
+- `laravel::str::Ulid` is its own lowercase type: `Ulid::new()` → `laravel::str::ulid()`, it
+  displays/serializes/stores lowercase and parses either case. Existing uppercase keys on
+  PostgreSQL/SQLite no longer match — lowercase stored keys and referencing columns in a migration
+  (`UPDATE posts SET id = lower(id)`); convert to/from the `ulid` crate's `ulid::Ulid` (v3) for
+  `increment()`/`with_source`.
+- `TypesenseEngine` gains `embedding_api_key` (from `TYPESENSE_EMBEDDING_API_KEY`) — use
+  `..TypesenseEngine::from_env(env)` in struct literals.
+- Scoped route bindings now require a relationship: nested `{child:key}` params (or
+  `scope_bindings`) between unrelated models return `500` naming both models — add the
+  relationship, or call `.without_scoped_bindings()` on the route/group. A hand-written
+  `RouteModel` fails as a scoped child.
+- `RequestGuard::user` takes `&mut Request`.
+- `S3Disk` gains `prefix` (`AWS_PREFIX`), `connect_timeout`, `timeout` — use
+  `..S3Disk::from_env(env)` or `..S3Disk::new(bucket, region)`.
+- Remember-me cookies now carry and check an expiration date; cookies from 0.3 have none, so
+  remembered users sign in again when their session expires.
+- `first_or_create` / `update_or_create` now require a lookup condition at compile time.
+
 **v0.3.0** — the database layer dropped `sqlx` for its own driver layer over `tokio-postgres`,
 `mysql_async`, and `rusqlite`:
 
@@ -493,6 +519,7 @@ replacing the binary and restarting the process.
 | `SERVER_SHUTDOWN_TIMEOUT` | 20 seconds | How long `SIGTERM`/Ctrl+C lets in-flight requests finish; anything still running gets `503` |
 | `SERVER_MAX_CONNECTIONS` | 8,192 | Concurrent TCP connections, idle keep-alive and event streams included; `0` disables the limit |
 | `SERVER_IDLE_TIMEOUT` | 75 seconds | Closes connections that send no request; `0` disables it |
+| `SERVER_BODY_TIMEOUT` | 60 seconds (16 KB/60 s average) | Fails a request whose body arrives slower than 16 KB per 60 s with `408`; `0` disables |
 
 Keep `SERVER_SHUTDOWN_TIMEOUT` below your process manager's kill grace period, and
 `SERVER_IDLE_TIMEOUT` above the upstream idle timeout of any proxy in front of the server.

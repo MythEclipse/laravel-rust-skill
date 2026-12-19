@@ -1,16 +1,16 @@
 {
   "name": "laravel-rust",
-  "version": "0.2.0",
-  "date": "2026-12-14",
+  "version": "0.3.0",
+  "date": "2026-12-19",
   "author": "rizalaslams",
   "abstract": "Agent Skill for the laravel-rust crate (Laravel for Rust on Axum + Tokio + SQLx).",
   "skill": "laravel-rust",
   "upstream": {
     "crate": "https://crates.io/crates/laravel-rust",
-    "crate-version": "0.3.0",
+    "crate-version": "0.4.0",
     "docs": "https://laravel.com/rust/docs",
-    "docs-bundled": "laravel-rust-0.3.0/docs (shipped inside the published crate)",
+    "docs-bundled": "laravel-rust-0.4.0/docs (shipped inside the published crate)",
     "source": "https://github.com/laravel/rust-framework",
-    "content-verified": "2026-12-14"
+    "content-verified": "2026-12-19"
   }
 }

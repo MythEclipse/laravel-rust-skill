@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Routing, handlers, middleware, and HTTP
 
@@ -180,7 +180,11 @@ pub async fn show(post: Post) -> String { post.title }
 `/blog/{post:slug}` binds by another column. Outside a handler's arguments (e.g. in
 middleware) use `request.model("post").await?`. If the parent parameter name matches
 neither the parent model nor a `#[belongs_to]` relationship, the child binds **without
-scoping** — so name parameters after the relationship.
+scoping** — so name parameters after the relationship. Since 0.4.0 `request.bound().await?`
+retrieves the model named after its type in snake case (`Post` → `{post}`, `BlogPost` →
+`{blog_post}`) without naming the parameter, and when the handler binds both models but no
+relationship connects them Laravel answers `500` naming both models (a plain non-model
+parameter before the child still binds unscoped).
 
 A handler may take a model **and** other parameters together: take the model as its own
 argument and the rest through `Params` with a struct that names only the parameters you want.
@@ -1666,8 +1670,14 @@ Application::configure()
 
 `report` targets one type; `report_all` receives every failure as a `laravel::Error`. Laravel logs
 every failure at the `error` level, so a tracker with a `tracing` layer (like Sentry) needs no
-reporter. `dont_report` keeps expected failures out of logs and reporters — ignored errors still
-render normally. `dont_flash` excludes extra sensitive fields from old input with dot notation;
+reporter. Since 0.4.0 stack traces are captured only when `APP_DEBUG=true`; enable
+`errors.capture_backtraces(true)` inside `with_errors` to collect them in production for
+`report_all` reporters, which read frames with `error.frames()` (structured `function`, `file`,
+`line`, `column`, `in_app`, most recent call first, or a single frame from `location()`). Only
+`5xx` failures and caught panics are captured (`4xx` are skipped), and traces never appear in
+HTTP responses while `APP_DEBUG=false`; add `debug = "line-tables-only"` under
+`[profile.release]` for file names and line numbers. `dont_report` keeps expected failures out
+of logs and reporters — ignored errors still render normally. `dont_flash` excludes extra sensitive fields from old input with dot notation;
 `password`, `password_confirmation`, and `current_password` are never flashed.
 
 `render` renders a type your own way. It receives the error, the request, and the status, and
@@ -1700,6 +1710,41 @@ errors.respond(|response, _error, _request| {
 });
 ```
 
+Since 0.4.0 `response.with_body(Json(..))` replaces the body while keeping the status and headers
+such as `Retry-After`, `errors::public_message(error)` gives the client-safe message (no developer
+context or internal details outside debug mode), and `response.error()` inside route middleware
+returns `Some(&laravel::Error)` when the error handler rendered the response (unmatched `404`/`405`
+skip route middleware). Together they format every API error to one schema, e.g. RFC 7807
+Problem Details:
+
+```rust
+use laravel::errors;
+use laravel::validation::InvalidInput;
+
+errors.respond(|response, error, request| {
+    if !request.expects_json() {
+        return response;
+    }
+
+    let status = response.status();
+
+    let mut body = json!({
+        "type": "about:blank",
+        "title": status.canonical_reason().unwrap_or("Error"),
+        "status": status.as_u16(),
+        "detail": errors::public_message(error),
+    });
+
+    if let Some(invalid) = error.downcast_ref::<InvalidInput>() {
+        body["errors"] = json!(invalid);
+    }
+
+    response
+        .with_body(Json(body))
+        .with_header("content-type", "application/problem+json")
+});
+```
+
 Packages configure their own errors through `app.errors()` in a service provider's `register`
 method, using the same builder. Your `with_errors` runs after every provider, so your status
 mappings override a package's and your renderers run first (`None` falls back to the package's).
@@ -1715,6 +1760,7 @@ Inside reporters, responders, and tests:
 | `downcast_ref::<PaymentError>()` | The underlying `PaymentError`, if it is one. |
 | `chain()` | Its context messages, followed by the error and its causes. |
 | `location()` | Where it was created (for example, `src/http/handlers/orders.rs:42:31`). |
+| `frames()` | Structured stack `Frame`s (`function`, `file`, `line`, `column`, `in_app`), most recent first (0.4.0). |
 
 ### Testing errors
 
@@ -1755,10 +1801,15 @@ async fn products_show_without_recommendations(app: Application) -> laravel::Res
 use laravel::rate_limit::{self, Limit};
 
 let limit = Limit::per_minute(5);
-rate_limit::check(&key, limit).await??;   // verify capacity, no increment
-rate_limit::hit(&key, limit).await?;      // count one attempt
+rate_limit::attempt(&key, limit).await??; // count one attempt (check first so concurrent requests can't slip past)
 rate_limit::clear(&key).await?;           // reset on success
 ```
+
+For limits that count only failed attempts (e.g. coupon codes) call `rate_limit::check(&key, limit)`
+(verify capacity without incrementing) and `rate_limit::hit(&key, limit)` only on failure. For a
+login form, prefer `auth.attempt(..).throttle(limit)` (see auth-sessions), which clears the count
+on success and reports the wait as a validation error; use `attempt`/`clear` yourself only when
+you want a `429`.
 
 Attempts are tracked in your default cache store. Memory, database, and Redis all support rate
 limiting; the memory store is local to one process and resets on restart, so use it only for
