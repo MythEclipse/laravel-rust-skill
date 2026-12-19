@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Testing
 
@@ -162,6 +162,19 @@ them.
 | `.from("/sign-up")` | Sets `Referer`, so redirect-back has a target |
 | `.follow_redirects()` | Follow each `GET` redirect carrying cookies; stops at another site |
 
+`.form([(k, v)])` goes through `serde_urlencoded`: scalar fields only. An input struct with a
+`Vec<u64>` field (checkbox ids, tag ids) must be posted with `.json(json!({ "label_ids": [id] }))`.
+That is also what Inertia sends from the browser, so the JSON path is the realistic one.
+
+A validation failure needs a `Referer` to redirect back to: `assert_redirect_back_with_errors`
+panics with "the request didn't say which page it came from" unless the request carries
+`.from("/the/form")`. Also, `.json(..)` sends `Accept: application/json`, so a failing validation
+answers `422` rather than redirecting back — use `.form([..])` (or assert `422` for JSON).
+
+Inertia assertions take values by value (`equals(path, value)`), so passing a struct's `String`
+field like `.equals("author.username", user.username)` moves it and the next `user` borrow fails
+to compile. Pass `.clone()` or `.as_str()` instead.
+
 Uploads use `Attachment` from `laravel::http::client`. `Attachment::from_path` reads relative to the
 application base path; `Attachment::from_data(bytes, name)` covers inline bytes;
 `Attachment::fake(name, kilobytes)` and `Attachment::fake_image(name, width, height)` avoid fixture
@@ -221,7 +234,8 @@ Every assertion borrows and returns the response so checks chain.
 | `assert_redirect_back_without_errors()` | Redirect back with no validation errors |
 
 ```rust
-app.post("/posts").form([("title", "Hello")]).await.assert_redirect_to(route!(posts::index)?);
+app.post("/posts").form([("title", "Hello")]).await.assert_redirect_to_route(posts::index, ());
+app.post("/orders").form([("plan", "pro")]).await.assert_redirect_to_route(orders::show, &order);
 app.post("/invitations")
     .form([("email", "abigail@laravel.com")])
     .await
@@ -238,13 +252,17 @@ app.get("/api/posts")
     .assert_header_present("etag")
     .assert_header_missing("x-powered-by");
 
-app.get("/invoices/1/download").await.assert_ok().assert_download("invoice-1.pdf");
+let response = app.get("/invoices/1/download").await;
+
+response.assert_ok().assert_download("invoice-1.pdf");
+
+assert!(response.bytes().starts_with(b"%PDF-"));
 ```
 
 | Method | Asserts |
 |---|---|
 | `assert_header(name, value)` | A header's exact value |
-| `assert_header_contains(name, text)` | A substring of the header value |
+| `assert_header_contains(name, text)` | A substring of any of the header's values |
 | `assert_header_present(name)`, `assert_header_missing(name)` | Presence / absence |
 | `assert_download(name)` | The response downloads a file with that filename |
 
@@ -254,6 +272,8 @@ app.get("/invoices/1/download").await.assert_ok().assert_download("invoice-1.pdf
 |---|---|
 | `assert_see(text)`, `assert_dont_see(text)` | Body contains / lacks text (plain or HTML-escaped) |
 | `assert_see_in_order(&[..])` | Each string appears in sequence |
+| `assert_see_text(text)`, `assert_dont_see_text(text)` | Rendered text contains / lacks text, ignoring tags, decoding entities, collapsing whitespace (0.4.0; tags are removed first, so use `assert_dont_see_html` for markup) |
+| `assert_see_text_in_order(&[..])` | Each string appears in the rendered text in sequence (0.4.0) |
 | `assert_see_html(markup)`, `assert_dont_see_html(markup)` | Raw markup verbatim |
 
 ### Validation
@@ -498,7 +518,8 @@ app.get("/api/users/1").await.assert_json_matches(|json| {
 
 ### Inspecting responses directly
 
-Beyond the helpers, read `status()`, `header(name)`, `cookie(name)`, `text()`, and `json()`. Because
+Beyond the helpers, read `status()`, `header(name)`, `cookie(name)`, `bytes()`, `text()`, and
+`json()` — use `bytes()` for binary downloads, because `text()` replaces invalid UTF-8. Because
 each assertion borrows the response, bind it if you also want its cookies or to print the body:
 
 ```rust

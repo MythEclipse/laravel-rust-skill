@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Files, cache, Redis, search, feature flags, HTTP client
 
@@ -58,8 +58,11 @@ matching a mount path wins.
 S3-compatible: set `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT=true` for providers like
 MinIO; `AWS_URL` sets the base for public URLs (e.g. a CDN). Omitting the access key and secret
 falls back to the SDK's default credential chain, such as an IAM role. Laravel never alters
-object ACLs, so a public URL for a private bucket exposes nothing. Extra buckets:
-`S3Disk::new(bucket, region).credentials(..).endpoint(..).path_style().public_url(..)`. On Laravel
+object ACLs, so a public URL for a private bucket exposes nothing. `AWS_PREFIX` stores files under a
+prefix (`AWS_PREFIX=team` turns `reports/may.pdf` into `team/reports/may.pdf`; URLs include it,
+listings don't). Extra disks: `S3Disk::new(bucket, region).credentials(..).endpoint(..).path_style()
+.public_url(..)` plus `prefix(..)`, `connect_timeout(..)` (default 3.1 s), and `timeout(..)` (per
+request attempt, including upload time; default none) since 0.4.0. On Laravel
 Cloud, attached buckets register automatically under their disk name (replacing a built-in of the
 same name) and need no `s3` feature; private buckets are reachable only through temporary URLs,
 valid up to seven days, and `LaravelCloudDisk::new(bucket, endpoint, key, secret).public_url(..)`
@@ -84,6 +87,7 @@ Deleting removes the file from both disks so stale copies can't resurface.
 | `storage::files(dir)`, `all_files(dir)`, `directories(dir)`, `all_directories(dir)` | Listing streams (`try_collect`) |
 | `storage::download(path)?.name("..")`, `response(path)` | Download / inline (`FileResponse`) |
 | `disk.url(path)`, `storage::temporary_url(path, dur)`, `temporary_upload_url(path, dur)` | URLs |
+| `storage::path(path)`, `disk.path(path)?` | Local filesystem path (`Option<PathBuf>`; `None` on S3/Cloud, root for empty path) |
 | `storage::fake("public")?` | Test disk with `assert_exists`, `assert_missing`, `assert_contents` |
 
 A missing file returns `storage::NotFound` (a `500` from a handler); convert it for
@@ -91,7 +95,13 @@ user-supplied names with `Err(error) if error.is::<NotFound>() => Err(laravel::a
 `download` and `response` return `404` themselves. `temporary_url` signs with `APP_KEY` on a local
 disk and serves from the disk's mount; on S3 and Cloud it presigns straight to the bucket.
 `temporary_upload_url` returns the URL, method, and headers so a browser uploads without routing
-bytes through your server. `mime_type` is inferred from the filename or reported by the backend —
+bytes through your server; `temporary_upload_url_with_type(path, dur, content_type)` (0.4.0) also
+requires that `Content-Type` header (still validate the uploaded file). On a `storage::download(..)`
+response, `.name(..)`, `.content_type(..)`, and `.temporary_url(dur)` (0.4.0) produce a temporary
+download link; `storage::response(..)` is for inline preview. `storage::path` returns a real path
+only for local disks (read-through disks return the primary's path even for fallback files; fake
+disks return a path inside their temp dir), and neither file nor parent need exist — create the
+directory first if a program writes there. `mime_type` is inferred from the filename or reported by the backend —
 never use it for security validation. `move_to_disk*` copies first and deletes the original only
 if the copy succeeds. `make_directory` creates missing parents and tolerates an existing
 directory; `delete_directory` removes the whole tree.
@@ -109,6 +119,36 @@ generate URLs (downloads still work). On-demand S3 disks generate both public an
 Local files are mode `0644` on public disks and `0600` elsewhere; the `.laravel-storage-` prefix
 is reserved for temporary files, and a write replaces the file only after every byte lands. S3 and
 Cloud upload in 8 MiB parts, at most 10,000 (~78 GiB).
+
+### Using the s3 disk only when a bucket is configured
+
+`Filesystems::from_env` always registers an `s3` disk, but `storage::disk("s3")` errors when
+`AWS_BUCKET` is empty. To keep blobs on the local disk by default and move to the bucket once it
+is configured, inspect the section and fall back:
+
+```rust
+use laravel::config::filesystems::{DiskConfig, Filesystems};
+
+fn object_disk() -> Option<laravel::storage::Disk> {
+    let config = laravel::config();            // bind first: section() borrows from it
+    let filesystems = config.section::<Filesystems>();
+    let configured = matches!(
+        filesystems.disks.get("s3"),
+        Some(DiskConfig::S3(disk)) if !disk.bucket.is_empty()
+    );
+    configured.then(|| laravel::storage::disk("s3").ok()).flatten()
+}
+```
+
+The disk needs the `s3` Cargo feature (`laravel-rust = { features = ["s3"] }`, which pulls in
+`aws-sdk-s3`). Reads above 8 MiB need `get_with_limit(path, limit)`; a missing object is
+`Err(e) if e.is::<laravel::storage::NotFound>()` → treat as `None`. `put(path, Vec<u8>)` streams
+large values as multipart automatically, and `delete` is idempotent for missing keys (also returns
+`NotFound`).
+
+`cargo test` inherits the shell's `AWS_*` variables: with `AWS_BUCKET` set, any test that reaches
+the s3 disk writes to the real bucket. Unset `AWS_*` for test runs or point them at a scratch
+bucket, and delete the objects the tests created.
 
 ## Cache
 
@@ -454,7 +494,9 @@ Let the engine embed instead: with no `embedding(..)` and no `embed_with`, set
 `embedding_input` attribute; import once rather than every deploy, since billing is per token), or
 `MEILISEARCH_EMBEDDING_SOURCE` (`huggingFace` / `openAi`) plus `MEILISEARCH_EMBEDDING_MODEL` (and
 `MEILISEARCH_EMBEDDING_API_KEY` for OpenAI) and run `search:index` — Meilisearch embeds the first
-400 bytes of marked text. Set `MEILISEARCH_EMBEDDER=posts` to use an embedder you configured in
+400 bytes of marked text. Since 0.4.0 a Typesense OpenAI model also needs
+`TYPESENSE_EMBEDDING_API_KEY`; after changing it, rebuild with `search:delete-index`,
+`search:index`, and `search:import` (which re-embeds every document). Set `MEILISEARCH_EMBEDDER=posts` to use an embedder you configured in
 the index's own settings.
 
 ### Keeping the index in sync
@@ -552,6 +594,10 @@ once per request and are cached in memory for the rest of it.
 | `ShareFeatures::<User>::new()` | Web middleware exposing `feature(name)` to templates |
 | `feature::find("name")` / `feature::defined()` | Lookup as `AnyFlag` / iterate every defined flag |
 
+Updating a flag's value with `feature::update`/`set` (JSON body) expects the flag's type — `true`
+for a `bool` flag, `"seafoam-green"` for `ButtonColor::SeafoamGreen`; a mismatched value returns
+`422` naming the flag without changing the store.
+
 `user.features().all()` returns stored names with inactive flags as `false` and rich values as
 JSON, which you share from an Inertia `share` method or via `ShareFeatures`. Passing an undefined
 name to the template `feature(..)` fails rendering. Hiding UI does not protect a route — check the
@@ -639,8 +685,8 @@ client stops immediately. `total_timeout(5.seconds())` caps all attempts plus ba
 (`json()` mismatch), and `Invalid` (unbuildable request). Converting one with `?` into a handler's
 return reports it and responds `500`, logging the URL and the start of the body.
 
-Concurrency: `.send()` gives each request's future for `task::try_join!`, or map over inputs and
-`.buffered(5)` to bound concurrency while preserving order.
+Concurrency: pass requests straight to `task::try_join!` (since 0.4.0 requests no longer need
+`.send()`), or map over inputs and `.buffered(5)` to bound concurrency while preserving order.
 
 Streaming: `stream()` resolves to a `StreamedResponse` as soon as headers arrive. Consume its body
 once with `chunks()` (raw bytes, pipeable into `storage::write_stream`), `events()` (server-sent

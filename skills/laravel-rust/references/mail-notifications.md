@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Mail, notifications, Slack, and SMS
 
@@ -415,7 +415,7 @@ transport as a crate). The driver factory runs lazily on the mailer's first send
 ```rust
 Application::configure()
     .with_config(|config, env| {
-        config.set(PostmarkConfig { token: env.get("POSTMARK_TOKEN").unwrap_or_default() });
+        config.set(PostmarkConfig { token: env.get::<String>("POSTMARK_TOKEN").unwrap_or_default() });
 
         config.mail.add_mailer("postmark", MailerConfig::custom("postmark"));
     })
@@ -451,16 +451,23 @@ let mail = mail::fake();
 
 app.post(format!("/orders/{}/ship", order.id)).await.assert_redirect();
 
+mail.assert_queued_to::<OrderShipped>(&user);
+mail.assert_sent_to::<OrderShipped>("taylor@laravel.com");
+
 mail.assert_queued_where::<OrderShipped>(|queued| {
-    queued.mailable().order.id == order.id && queued.has_to("taylor@laravel.com")
+    queued.has_to(&user.email) && queued.mailable().order.id == order.id
 });
 ```
 
-`send` and `send_background` count as sent; `queue` counts as queued.
+`assert_queued_to` / `assert_sent_to` (0.4.0) check the email's `To` recipients (pass a user that
+converts to an `Address`, or an email address). Use `assert_queued_where` when you need to match
+the recipient and the mailable's fields on the same email. `send` and `send_background` count as
+sent; `queue` counts as queued.
 
 | Method | Asserts or returns |
 |---|---|
 | `assert_sent::<T>()`, `assert_queued::<T>()` | A mailable of type `T` was sent, or queued, at least once |
+| `assert_sent_to::<T>(r)`, `assert_queued_to::<T>(r)` | Recipient appears in `To` on a sent, or queued, email of type `T` |
 | `assert_sent_where::<T>(p)`, `assert_queued_where::<T>(p)` | A sent, or queued, email of type `T` matches the predicate |
 | `assert_sent_times::<T>(n)`, `assert_queued_times::<T>(n)` | Exactly `n` times |
 | `assert_not_sent::<T>()` | No mailable of type `T` was sent or queued |

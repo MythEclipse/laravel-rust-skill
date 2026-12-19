@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Views, Inertia, templates, and head metadata
 
@@ -378,7 +378,9 @@ startup. If the SSR server is unreachable or a page fails, Laravel falls back to
 Set `INERTIA_DEVTOOLS_ENABLED=true`, restart, open the app on `localhost`/`127.0.0.1`, and use the
 **Inertia** tab. Laravel records only when `APP_ENV=local` and the browser connects over loopback; it
 keeps recent entries in memory and records neither request bodies nor credential headers. Run the Vite
-dev server for client-side details such as visit grouping.
+dev server for client-side details such as visit grouping. Through a tunnel or remote dev host, list
+allowed hosts in `INERTIA_DEVTOOLS_HOSTS` (comma-separated; `*.example.com` matches subdomains) and
+Laravel records them from any address when `APP_ENV=local` (0.4.0).
 
 ### Testing pages
 
@@ -518,6 +520,11 @@ view("posts.show", data! { post }).with_html("body", body)
 
 `markdown::to_html` escapes raw HTML inside the Markdown input, which makes that example safe even for
 user-authored posts. Never hand untrusted input to `Html::raw` unescaped — it can allow XSS.
+
+Since 0.4.0, `with_value("name", minijinja::Value)` passes a dynamic MiniJinja value (e.g. an
+`Object` whose `call_method` computes properties on demand, so templates can call
+`{{ entry.url('blog') }}`) directly to the template, bypassing JSON serialization. It takes
+precedence over data/markup of the same name and isn't visible to `assert_view_has`.
 
 ### Fragments
 

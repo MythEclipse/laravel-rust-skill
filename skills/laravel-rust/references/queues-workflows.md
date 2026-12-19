@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Queues, workflows, tasks, events, broadcasting, and WebSockets
 
@@ -109,6 +109,7 @@ models have no default.
 | `timeout = 2.minutes()` | Max duration of one attempt | 60 s |
 | `retry_for = 1.hours()` | Time window for retries, replacing `tries` | No limit |
 | `max_errors = 3` | Failed attempts before stopping | Governed by `tries` |
+| `unique`, `unique_for` | Ignore duplicate dispatches (0.4.0) | Accept duplicates |
 | `debounce_for`, `max_wait` | Deduplication window | Not debounced |
 | `name = "podcasts.process"` | Stable name in the payload | Type path |
 | `fail_when_missing_models` | Fail instead of deleting | Deletes |
@@ -140,6 +141,17 @@ than the transaction. `dispatch_sync` runs the job through its normal lifecycle 
 even inside an open transaction (so it sees uncommitted writes), and returns `handle`'s error.
 `queue::bulk` takes one job, an iterator of one type, or a tuple of mixed types, returns their
 `JobId`s in order, and may leave earlier jobs queued if a later push fails.
+
+Unique jobs (0.4.0): `#[job(unique)]` makes Laravel silently ignore duplicate dispatches while an
+instance is queued or running, across all connections and queues; the lock releases when the job
+finishes or fails permanently. It uses atomic cache locks, so dispatchers and workers must share
+one cache store (`database`/`redis`). Add `fn unique_id(&self) -> impl Display` to allow one job
+per record (e.g. per product id), and use `#[job(unique_for = 1.hours())]` instead of `unique` to
+cap the lock duration (covering delays and retries). Jobs in chains release the lock before
+dispatching the next job (if the next lock is held the rest of the chain is skipped); batched
+jobs and `dispatch_sync` bypass uniqueness. Retrying a unique job with `queue:retry` takes a fresh
+lock, and leaves the failed job in place if another dispatch holds it. `queue::fake()` tracks
+unique jobs without touching the real cache.
 
 Debounced jobs: `#[job(debounce_for = 30.seconds())]` plus `fn debounce_id(&self) -> impl Display`
 (omitting it makes every dispatch of that type supersede earlier ones). Each dispatch waits the
@@ -292,8 +304,8 @@ are approximate).
 `queue:failed` lists them newest first; `queue:retry <id>` or `queue:retry all` requeues onto the
 original connection and queue with a fresh attempt count; `queue:forget <id>` deletes one;
 `queue:flush` clears the table and `--hours=48` only older ones; `queue:clear redis --queue=emails`
-deletes pending jobs from a queue (no `--force` flag exists). On Laravel Cloud managed queues,
-failures live in the dashboard instead of `failed_jobs`.
+deletes pending jobs from a queue and asks for confirmation in production (`--force` skips it).
+On Laravel Cloud managed queues, failures live in the dashboard instead of `failed_jobs`.
 
 ### Events
 
@@ -301,9 +313,10 @@ Only two queue events exist, in `laravel::queue::events`: `JobProcessed` (every 
 `duration` and `outcome`) and `JobFailed` (after a permanent failure and its `failed` hook, with
 `error`). Both carry `event.job: JobInfo` with `id`, `name`, `connection`, `queue`, and the
 1-based `attempt`. Outcomes are `Succeeded`, `Released`, `Deleted`, `Debounced`,
-`MissingModels`, `Retrying`, `Failed`. Inspect `event.error` with `is::<E>()` or
-`downcast_ref::<E>()` — common types are `JobTimedOut`, `MissingModels`, and
-`rate_limit::TooManyAttempts`. The `sync` connection and `dispatch_sync` dispatch no events.
+`MissingModels`, `Retrying`, `Failed`. Since 0.4.0 `event.error` is `Some` for `Retrying`/`Failed`
+outcomes and for `Released` when a rate limit releases the job, and `None` otherwise — inspect it
+with `is::<E>()` or `downcast_ref::<E>()` (common types: `JobTimedOut`, `MissingModels`,
+`rate_limit::TooManyAttempts`). The `sync` connection and `dispatch_sync` dispatch no events.
 
 ### Testing queues
 
@@ -325,7 +338,10 @@ queue.assert_nothing_pushed();
 The predicate also gets `id()`, `connection()`, and `delay()` (`job.delay() == 10.minutes()`).
 Chains: `assert_chained::<(A, B, C)>()` and `job.chain().get::<B>(0)`. Batches:
 `assert_batched(|batch| ..)` (with `name()`, `jobs()`, `then()`, `catch()`, `finally()`,
-`allows_failures()`), `assert_batch_count(n)`, `assert_nothing_batched()`.
+`allows_failures()`), `assert_batch_count(n)`, `assert_nothing_batched()`. Since 0.4.0,
+`assert_batched_job::<T>()`, `assert_batched_job_times::<T>(n)`, and
+`assert_batched_job_where::<T>(|job| ..)` search every dispatched batch (flattening chains),
+and `batched_jobs::<T>()` returns them in dispatch order.
 
 Run one attempt with `app.job(..)`: `.attempt(n)` sets `attempt.number()`, `.in_batch()` simulates
 batch membership, and outcomes assert with `assert_succeeded`, `assert_released`,
@@ -569,6 +585,12 @@ step finishes, no further steps start, and the optional reason appears in `workf
 `RunInfo::error()`, and the event. `RunId` is a UUID that binds and decodes as a `uuid` column, so
 store it on a model (`table.uuid("onboarding_run_id").nullable()`).
 
+`workflow::runs()` (0.4.0) returns recent runs newest first as `RunSummary` (id, workflow name,
+status, attributes, timestamps), default limit 50, filtered with `.workflow(..)`, `.status(..)`,
+`.attribute(key, value)`, and `.limit(n)`; pass `summary.id` to `workflow::find` for steps,
+output, or error. `workflow::retry(run_id).await?` requeues a failed run and reuses completed
+steps' results, returning `false` if the run doesn't exist, hasn't failed, or was purged.
+
 | Command | Description |
 |---|---|
 | `workflow:list` | Runs newest first; `--status=failed`, `--name=users.onboard`, `--attribute tenant=acme` |
@@ -732,6 +754,11 @@ Events store owned values, so clone or copy anything listeners need. A listener 
 `events.listen(..)`, which infers the event type — don't also pass a `#[listener]` function or it
 runs twice.
 
+`event::has_listeners::<OrderPlaced>()` reports whether any listener is registered (0.4.0), and
+`laravel event:list` lists every listener under its event in run order, marking at-dispatch and
+queued listeners (`-vv` full paths, `--event=..` filter, `--json`); a listener listed twice runs
+twice.
+
 `dispatch()` awaits listeners sequentially in registration order and returns the first failure,
 skipping the rest; report instead of returning to keep a request alive. `dispatch_background()?`
 runs them in a process-local task without `.await`, reports errors itself, and waits for
@@ -878,7 +905,7 @@ The server is enabled by the optional `reverb` Cargo feature, off by default so 
 don't run it don't compile its dependencies:
 
 ```toml
-laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb"] }
+laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "reverb"] }
 ```
 
 Enabling `reverb` registers the `reverb:start` command. The feature is needed only to run the
@@ -1074,6 +1101,16 @@ laravel reverb:start --debug
 
 With `--debug`, Reverb prints connections opening and closing, channel subscriptions and
 unsubscriptions, whispers, published events with their recipient counts, and protocol errors.
+
+### Reverb middleware (0.4.0)
+
+`reverb:start` runs its own HTTP server, so application middleware does not run in front of it.
+Register the same `#[middleware]` functions with `with_reverb(|reverb, _| { reverb.middleware(ensure_proxied); })`
+in `src/app.rs`. It runs once on every Reverb request — WebSocket upgrades (`/app/{key}`),
+the publishing API (`/apps`), and `/up` — when a connection opens, not per message. It has no
+session, cookies, or logged-in user (inspect `request.path()` to skip endpoints like `/up`);
+returning a response before `next` sends a plain HTTP response without upgrading, and errors
+(e.g. `abort(403)`) respond with that status and an empty body.
 
 ### Production
 

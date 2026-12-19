@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Console commands, scheduling, strings, time, and lottery
 
@@ -160,6 +160,20 @@ Application::configure()
 
 Registering a name that already exists replaces it, so an app can override a package command.
 
+### Isolatable commands (0.4.0)
+
+Add `isolatable` to `#[command("posts:publish", isolatable)]` (or on a command struct's `impl`
+block) to opt in to a lock: the command gains an `--isolated` option, and `--isolated` acquires
+an atomic lock on the default cache store. If another instance holds it, Laravel prints
+`The [posts:publish] command is already running.` and skips the handler. Without the flag it
+runs normally. Use `isolated` instead to always take the lock. Use a shared cache store
+(`database`/`redis`) to coordinate across processes — `memory` only covers one process. The
+lock is released when the command finishes; if the process is killed it expires after one hour.
+
+- Exit code when skipped is `0` by default; pass `--isolated=12` (0–255) to change it.
+- Command structs can scope the lock with `fn isolatable_id(&self) -> impl Display` (e.g. a team
+  id) and change the fallback expiry with `fn isolation_lock_expires_at(&self) -> Span`.
+
 ### Output streams
 
 | Call | Stream |
@@ -217,6 +231,17 @@ if !console.confirm("Create the user?").default(true).await? {
 Ctrl+C during a prompt yields `PromptError::Cancelled`; propagating it with `?` exits with status `130`
 without reporting an error.
 
+For destructive commands that pause in production, call `console.confirm_to_proceed(force)` with
+the command's `--force` flag: when `APP_ENV` is `production` and `force` is false it warns and
+asks for confirmation (default no), printing `"Command cancelled."` and returning `false` on
+decline:
+
+```rust
+if !console.confirm_to_proceed(force).await? {
+    return Ok(1);
+}
+```
+
 `.required(true)` rejects empty answers. For other rules, attach a synchronous `validate` closure that
 returns an error message; in an interactive terminal it re-prompts until valid. Load any data the
 closure needs before showing the prompt. `placeholder` renders dimmed hint text without setting a
@@ -243,6 +268,34 @@ typing, and `.required(true)` on `multiselect` demands at least one selection.
 and adds a `.hint(..)`. Defaults, validators, and scripted test answers all operate on the underlying
 values, not the labels.
 
+### Searching (0.4.0)
+
+For large tables, don't load options into a `searchable` menu — use `console.search(title, closure)`
+which queries as the user types. The closure receives the current query (starting with `""`) and
+returns `Choice` items:
+
+```rust
+use laravel::console::Choice;
+
+let user_id = console
+    .search("Which user?", |query: String| async move {
+        let users = User::query()
+            .filter(User::name.contains(&query))
+            .limit(10)
+            .get()
+            .await?;
+
+        Ok(users.into_iter().map(|user| Choice::new(user.id, user.name)))
+    })
+    .placeholder("Search by name")
+    .await?;
+```
+
+Chain `.validate(..)` to check the chosen value. A closure error surfaces as `PromptError::Search`.
+Search prompts have no default, so they fail with `PromptError::NonInteractive` when unattended —
+accept the value as a command argument and only prompt when it's omitted. Tests script them with
+`.expects_search("Which user?", "tay", 1)`.
+
 ### Autocomplete and multiline
 
 `ask` suggests completions from a static list or a closure receiving the current input:
@@ -265,8 +318,9 @@ submits with Enter.
 ### Running unattended
 
 `--no-interaction` (`-n`) answers every prompt with its default; Laravel also enters non-interactive
-mode when stdin isn't a terminal. Every prompt, confirmations included, must define `.default(..)` or
-the command fails with `PromptError::NonInteractive`. `--quiet` doesn't disable prompts, so pass both
+mode when stdin isn't a terminal. Every prompt that runs in non-interactive mode, confirmations
+included, must define `.default(..)` or the command fails with `PromptError::NonInteractive`
+(`search` prompts cannot have one — guard them behind a command-line argument). `--quiet` doesn't disable prompts, so pass both
 for fully unattended runs:
 
 ```shell
@@ -382,7 +436,9 @@ app.command("user:create")
     .assert_successful();
 ```
 
-`expects_choice` and `expects_multiselect` cover menus, taking the underlying choice values. Once you
+`expects_choice` and `expects_multiselect` cover menus, taking the underlying choice values;
+`expects_search("Which user?", "tay", 1)` scripts a search prompt (Laravel runs the closure with
+that query and fails if the selected value isn't among the results). Once you
 script any answer you must script every prompt: the test fails on an unused expectation, an unexpected
 prompt, or an answer rejected by validation. Without scripted answers each prompt uses its default.
 `sends_signal(Signal::Interrupt)` simulates a signal. Tests don't wait for background work, and

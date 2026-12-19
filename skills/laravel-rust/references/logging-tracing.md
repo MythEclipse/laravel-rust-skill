@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Logging and tracing
 
@@ -213,27 +213,49 @@ Any service that integrates with `tracing` can receive your logs through a layer
 a filter with `with_filter` from `tracing_subscriber`. A service provider may also register a layer
 via `app.logging()` in its `register` method.
 
+```toml
+[dependencies]
+sentry = { version = "0.49", features = ["tracing"] }
+tracing-subscriber = "0.3"
+```
+
 ```rust
+// src/app.rs
+use laravel::prelude::*;
+use sentry::integrations::tracing::{LogLayer, SpanLayer};
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::LevelFilter;
+
 Application::configure()
     .with_logging(|logging, _| {
-        logging.layer(
-            sentry::integrations::tracing::layer().with_filter(LevelFilter::ERROR),
-        );
+        logging
+            .layer(SpanLayer::new().with_filter(LevelFilter::DEBUG))
+            .layer(LogLayer::new().with_filter(LevelFilter::INFO));
     })
     .with_services(|app| {
-        app.singleton(|_| async { Ok(sentry::init(sentry::ClientOptions::new())) });
+        app.singleton(|_| async {
+            Ok(sentry::init(
+                sentry::ClientOptions::new()
+                    .maybe_release(sentry::release_name!())
+                    .traces_sample_rate(1.0),
+            ))
+        });
     })
     .booted(|app| async move { app.resolve::<sentry::ClientInitGuard>().await.map(drop) })
 ```
 
-Add the `sentry` crate (with its `tracing` feature) and `tracing-subscriber` to `Cargo.toml`.
+Since 0.4.0 the guide uses Sentry's tracing layers: `SpanLayer` turns each request, command, and
+job into a trace (database, cache, and Redis spans come with the `DEBUG` filter) and `LogLayer`
+forwards `info`+ log lines linked to the active trace. Lower `traces_sample_rate` in production
+(e.g. `0.1`) to control volume.
+
 Initialize Sentry in the boot hook rather than `main`, because Laravel loads `.env` into the process
 environment right before booting, so `sentry::init` picks up `SENTRY_DSN`. Keeping the
 `ClientInitGuard` in the container ensures pending events flush on exit, so errors from short-lived
 console commands aren't dropped. Because every `5xx` is logged at `error`, server failures arrive
 alongside the errors you log yourself.
 
-Sentry's tracing layer does **not** include values added to the request context. To include them (or
+Sentry's layers do **not** include values added to the request context. To include them (or
 to forward failures to a service without a tracing layer), register an error reporter and read them
 with `context::all()`.
 
@@ -241,7 +263,7 @@ with `context::all()`.
 
 ```toml
 [dependencies]
-laravel-rust = { version = "0.3", features = ["database-postgres", "opentelemetry"] }
+laravel-rust = { version = "0.4", features = ["database-postgres", "opentelemetry"] }
 ```
 
 ```ini
@@ -363,7 +385,14 @@ libraries log (raw driver debug lines). A task spawned with `task::spawn` inheri
 
 Laravel propagates traces with W3C Trace Context headers. An incoming `traceparent` header continues
 that upstream trace, and every outgoing HTTP request sends a `traceparent` header so downstream
-services join the trace. A queued job also continues the trace of the request or command that
+services join the trace.
+
+If the application serves untrusted clients directly, stop it adopting caller-supplied
+`traceparent`/`tracestate` headers (they could choose trace IDs, skew `parentbased_*` sampling, or
+forward `tracestate` downstream) with `logging.continue_incoming_traces(false)` inside
+`with_logging` (0.4.0).
+
+A queued job also continues the trace of the request or command that
 dispatched it, even on another server. When the scheduler runs a scheduled console command, the
 command's span is linked beneath the scheduled task so all of `schedule:run` appears in one trace.
 Because Laravel passes the context through the `TRACEPARENT` and `TRACESTATE` environment variables,

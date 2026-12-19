@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Authentication, authorization, sessions, and security
 
@@ -18,6 +18,8 @@ Official guides: `authentication`, `authorization`, `session`, `cookies`, `csrf`
 - ❌ Expecting `419 Page Expired` on CSRF failure. ✅ Since 0.3.0 it is `403` with an `X-CSRF-Error: token-mismatch` header.
 - ❌ Hiding an **Edit** button and calling it authorization. ✅ A hidden button doesn't protect the endpoint — the handler must still call `authorize`.
 - ❌ Linking a social account by `profile.email`. ✅ Link only by `profile.verified_email()`, which returns an address the provider confirmed.
+- ❌ `async fn user(&self, request: &Request)` in a `RequestGuard`. ✅ Since 0.4.0 it takes `request: &mut Request` so a guard can attach verified credentials (token scopes) to `request.extensions_mut()`.
+- ❌ Hand-rolling a login rate limiter around `attempt`. ✅ Since 0.4.0 call `auth.attempt(..).throttle(Limit::per_minute(5))`.
 - ❌ Using the `memory` cache store for password resets on multiple servers. ✅ Reset tokens live in the default cache; use `database` or `redis` when you run more than one server.
 - ❌ Filtering by an encrypted column. ✅ Ciphertext differs on every write, so `User::github_token.eq(..)` won't compile — store a one-way hash in a separate indexed column and query that.
 
@@ -32,7 +34,7 @@ use laravel::time::Timestamp;
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
-    pub id: i64,
+    pub id: u64,
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
@@ -123,35 +125,45 @@ our records." on the `email` field (or the `#[auth(username)]` field), and a JSO
 `422`. When you raise `BCRYPT_ROUNDS`, `attempt` automatically rehashes the password with the new
 work factor on the next login.
 
-`remember(true)` issues an encrypted cookie valid for **400 days** that signs the user back in
-after their session expires.
+`remember(true)` issues an encrypted cookie valid for **400 days** (or the lifetime set with
+`remember_for`) that signs the user back in after their session expires. Since 0.4.0 Laravel
+checks the expiration date inside the cookie, so cookies issued by 0.3 do not carry one and
+remembered users must sign in again once their session expires. To check whether the current
+request was authenticated from the remember cookie rather than the session, call
+`auth.via_remember().await?`. To shorten the lifetime, set it on the guard:
+
+```rust
+use laravel::time::ToSpan;
+
+Application::configure()
+    .with_auth(|auth, _| {
+        auth.session::<model::Users<User>>().remember_for(30.days());
+    })
+```
 
 ### Throttling logins
 
 ```rust
-use laravel::rate_limit::{self, Limit};
-use laravel::validation::ValidRequest;
+use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::rate_limit::Limit;
 
-pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
-    let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip());
-
-    rate_limit::check(&key, limit).await??;
-
-    if let Err(error) = auth.attempt(&login.email, &login.password).remember(login.remember).await {
-        rate_limit::hit(&key, limit).await?;
-        return Err(error);
-    }
-
-    rate_limit::clear(&key).await?;
+pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {
+    auth.attempt(&form.email, &form.password)
+        .remember(form.remember)
+        .throttle(Limit::per_minute(5))
+        .await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }
 ```
 
-`ValidRequest<Login>` gives you the validated fields **and** the underlying request, which is how
-you reach the client's IP address. `check` verifies capacity without counting, `hit` counts a
-failure, `clear` resets on success — so successful logins never consume the quota.
+`throttle(limit)` counts each attempt **before** checking the password and clears the count when
+the user logs in. Reaching the limit returns a validation error on the login field telling the
+user how many seconds to wait (five per minute = one attempt back every 12 seconds). The key
+ignores case, accents, and surrounding whitespace in the email/username and includes the client
+IP address. For a custom key or a `429` instead, use `rate_limit::{attempt, clear}` (or
+`check`/`hit` when only failed attempts should count) from the rate-limiting guide.
 
 ### Other login paths
 
@@ -161,11 +173,13 @@ failure, `clear` resets on success — so successful logins never consume the qu
 | Verify without logging in | `let Some(user) = auth.validate(&email, &password).await? else { .. }` |
 | Fail with a field error | `invalid!(email => "These credentials do not match our records.")` |
 | Log out | `auth.logout().await?` |
+| Log out this device only | `auth.logout_current_device().await?` |
 | Log out other devices | `auth.update_password(&form.password).await?` |
 | Change password | `auth.update_password(&form.password).await?` (after `current_password` validation) |
 
-`attempt` is `validate` followed by `login`, so call both yourself when you want custom failure
-behavior — for example logging failed attempts or telling suspended users why they're locked out:
+To handle a failed login yourself, call `validate` before `login` — `validate` checks the
+credentials and returns `Option<User>` without signing the user in, so you can log failures or
+tell suspended users why they're locked out:
 
 ```rust
 let Some(user) = auth.validate(&form.email, &form.password).await? else {
@@ -203,6 +217,16 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redir
 }
 ```
 
+### Logging out the current device
+
+`logout_current_device` does everything `logout` does for this browser (clears the session,
+regenerates the session ID and CSRF token, removes this browser's remember-me cookie) but leaves
+the user's remember-me cookies on their other devices working:
+
+```rust
+auth.logout_current_device().await?;
+```
+
 ### Logging out other devices
 
 ```rust
@@ -235,6 +259,7 @@ out. This happens whenever the stored hash changes, even if you write it another
 | Argument / call | Behaviour |
 |---|---|
 | `Authenticated<User>` | The user; redirects guests to the login page, or `401` for JSON requests |
+| `Option<Authenticated<User>>` | `Some(user)` or `None` for guests (0.4.0) |
 | `auth.user().await?` | `Option<User>`, for pages guests also see |
 | `auth.check().await?` | `bool` |
 | `auth.id().await?` | `Option<Id>` |
@@ -288,7 +313,7 @@ pub struct ApiTokens;
 impl RequestGuard for ApiTokens {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         let Some(token) = request.bearer_token() else {
             return Ok(None);
         };
@@ -307,10 +332,40 @@ route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {
 The example hashes the bearer token into an `api_token` column (`cargo add sha2 hex`) — store a
 hash of each token, never the plaintext, so a database leak doesn't expose live credentials.
 
-If the guard returns `None`, Laravel answers as `Authenticate` does: `401` for JSON requests, or a
-redirect to the login page. Otherwise `Authenticated<User>`, `Auth<User>`, and `request.user()` all
-resolve to that user. A request guard needs no session, so it works on `api` routes — but there,
-`login`, `attempt`, `logout`, and `update_password` return a server error.
+If the guard returns `Ok(None)`, Laravel tries any fallback guards; by default guests then get
+`401` for JSON requests or a redirect to the login page. To send a bearer challenge instead,
+return `Err(laravel::abort(401).with_header("WWW-Authenticate", "Bearer"))` — an error stops
+authentication even if the route allows guests or has another guard. A guard that loads token
+scopes can share them with the handler via `request.extensions_mut().insert(scopes)` before
+returning `Ok(Some(user))` (only after authenticating the user, since a fallback guard may
+authenticate someone else). Once the guard authenticates the request, `Authenticated<User>`,
+`Auth<User>`, and `request.user()` resolve to that user. A request guard needs no session, so it
+works on `api` routes — but there, `login`, `attempt`, `logout`, `logout_current_device`, and
+`update_password` return a server error.
+
+### Fallback guards and optional authentication (0.4.0)
+
+Chain `.or::<G>()` to try several request guards in order, `.or_session()` to fall back to the
+session guard (needs a session; on `web` routes `PreventRequestForgery` runs before route
+middleware, so token clients on state-changing requests need CSRF handling or a stateless `api`
+route), and `.optional()` to allow guests through on a public route:
+
+```rust
+route.get("/items", items::index)
+    .middleware(Authenticate::via::<ApiTokens>().or::<DeviceTokens>());
+
+route.get("/me", users::me)
+    .middleware(Authenticate::via::<ApiTokens>().or_session());
+
+route.get("/posts", posts::index)
+    .middleware(Authenticate::via::<ApiTokens>().optional());
+
+route.get("/feed", feed::index)
+    .middleware(Authenticate::via::<ApiTokens>().or_session().optional());
+```
+
+With `.optional()`, extract `Option<Authenticated<User>>` (or call `auth.user().await?`) to
+accept guests; without `.or_session()`, `.optional()` ignores session cookies even on `web`.
 
 ## Authorization
 
@@ -404,10 +459,12 @@ pub struct UpdatePost {
 ```
 
 `route("post")` resolves the route parameter and passes the model to the policy; a user who may
-not update the post gets the denial's response, not validation errors. For an ability without a
-record, leave the arguments out: `#[validate(authorize(PostPolicy::create))]`. For several
-records, list them in the method's parameter order:
-`authorize(PostPolicy::move_to, route("post"), route("category"))`.
+not update the post gets the denial's response, not validation errors. When the parameter name
+matches the model's snake_case name (`{post}` for `Post`) write just `route`:
+`#[validate(authorize(PostPolicy::update, route))]`. For an ability without a record, leave the
+arguments out: `#[validate(authorize(PostPolicy::create))]`. For several records, list them in
+the method's parameter order, mixing inferred and explicit:
+`authorize(PostPolicy::move_to, route, route("destination"))`.
 
 For non-user actors, `impl Authorizable for Team {}` with an empty body, write the policy with the
 type first (`pub fn create(team: &Team) -> bool`), then `team.authorize(ProjectPolicy::create, ())`.
@@ -784,6 +841,30 @@ doesn't implement `Serialize`, so a `Serialize` struct must `#[serde(skip)]` the
 compile. Use `hash::needs_rehash` right after a successful `check` to know when to upgrade a
 stored hash while you still have the plain text — `attempt` does this for you.
 
+### Bootstrapping an admin account in a deployed app
+
+There is no built-in command to create a user, so a fresh deployment's first admin is inserted
+straight into `users` with a bcrypt hash `hash::check` accepts:
+
+- Generate the hash with the app's cost (`BCRYPT_ROUNDS`, 12 by default):
+  `mkpasswd -m bcrypt -R 12 'password'`. `$2b$` hashes verify fine — `check` accepts `$2a$`,
+  `$2b$`, and `$2y$`.
+- Insert with `email_verified_at = now()`, `is_admin = true`, and a lowercase `username` that
+  passes the app's username rule (the email's local part works). Run the SQL through the same
+  env wrapper the unit uses, with the SQL on **stdin** — `runuser -u app -- psql "$DATABASE_URL"`
+  cannot read a `0600` file in `/tmp` owned by root:
+
+  ```bash
+  printf '%s\n' "INSERT INTO users (...) VALUES (...)" | \
+    ssh host 'cd /opt/app/current && runuser -u app -- bws-exec app psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At'
+  ```
+
+- Verify with a real login, not by reading the row: `GET /login` for the `XSRF-TOKEN` cookie
+  (URL-decode its value), `POST /login` with `email`, `password` and header
+  `X-XSRF-TOKEN: <decoded>`, expect `302` to the dashboard and `200` on the admin page.
+- Remove throwaway accounts created while testing the deployment together with their
+  `personal_access_tokens` and `sessions` rows — an admin check only proves the session works.
+
 ## Encryption
 
 `laravel::crypt` encrypts with AES-256 and signs each value with a MAC, so a changed value fails
@@ -925,6 +1006,9 @@ back), expired or tampered links (`403` with `InvalidSignature`), and links belo
 user or an outdated address (`403` with `InvalidVerificationLink`). Catch those two inside the
 handler with `error.is::<..>()` to redirect to the notice page with a status instead, or register a
 global renderer.
+
+When the user type is generic (e.g. inside a package), call `auth::has_verified_email(&user)`,
+which also returns `true` for a user whose type doesn't derive `MustVerifyEmail`.
 
 `RequireVerifiedEmail` lets only verified users through; put it after `Authenticate`:
 
@@ -1124,6 +1208,19 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
 }
 ```
 
+## Authentication events (0.4.0)
+
+`laravel::auth::events` provides `Registered<U>`, `LoginThrottled`, `AttemptingLogin`,
+`CredentialsValidated<U>`, `LoginFailed<U>`, `LoggedIn<U>`, `UserAuthenticated<U>`,
+`LoggedOut<U>`, `CurrentDeviceLoggedOut<U>`, `OtherDevicesLoggedOut<U>`,
+`PasswordResetLinkSent<U>`, `PasswordReset<U>`, and `EmailVerified<U>`. Listen with a normal
+`#[listener]` (e.g. update `last_login_at` on `LoggedIn<User>`). `LoggedIn.remember` says a
+remember cookie logged the user in; `AttemptingLogin`, `LoginFailed`, and `LoginThrottled` carry
+`event.login` (never the password); `LoginFailed.user` holds the matching user or `None`. Your
+sign-up handler dispatches `Registered { user }` itself with `laravel::event::dispatch(..).await?`
+after creating the user and before `login`. Request guards and `acting_as` in tests do not fire
+login events. Listener errors are reported without interrupting authentication.
+
 ## Social login
 
 `laravel::auth::social` handles the OAuth redirect, state verification, and profile lookup,
@@ -1209,6 +1306,29 @@ social::provider(Provider::GITHUB).scopes(["repo"]).redirect()
 social::provider(Provider::GOOGLE).with([("prompt", "select_account")]).redirect()
 ```
 
+### Dynamic client credentials (0.4.0)
+
+To load OAuth credentials at runtime (for example per-tenant clients stored in the database),
+pass a `laravel::config::social::Credentials` to `.client(..)` on both the redirect and the
+callback. Laravel then ignores the provider's environment variables:
+
+```rust
+use laravel::auth::social::{self, Provider};
+use laravel::config::social::Credentials;
+
+let credentials = Credentials {
+    client_id: team.google_client_id.clone(),
+    client_secret: team.google_client_secret.clone(),
+    redirect: Some(format!("/auth/google/callback?team={}", team.id)),
+};
+
+social::provider(Provider::GOOGLE).client(credentials).redirect();
+// callback:
+let profile = social::provider(Provider::GOOGLE).client(credentials).user().await?;
+```
+
+Every callback URL you supply must be registered with the OAuth provider.
+
 ### Logging the user in
 
 `social::user(provider)` verifies the callback state against the session's login attempt and
@@ -1275,7 +1395,8 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
 ```
 
 `find_or_create_user` is the whole linking policy in one place: match by provider ID, then by a
-**verified** email, then create. The provider confirmed the address, so the new user is marked
+**verified** email (lowercase it first — the 0.4.0 guide maps `verified_email().map(str::to_lowercase)`
+so PostgreSQL/SQLite exact comparisons match stored addresses), then create. The provider confirmed the address, so the new user is marked
 verified and gets no verification email; when the provider sends no verified address, the user goes
 back to the login page with a message.
 

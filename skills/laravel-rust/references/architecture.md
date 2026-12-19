@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.3.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-14 — re-verify before relying on signatures if the project pins a different 0.3.x.
+> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
 # Architecture: the service container and the context
 
@@ -274,6 +274,37 @@ pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
 ```
 
 The closure can't capture variables, so pass whatever the value depends on as the key.
+
+## Finish callbacks
+
+Since 0.4.0 `context::on_finish` registers async cleanup (or a flush of buffered work) that runs
+when the current request, command, queued job, scheduled task, background task, or streamed
+response producer finishes — even if the handler returns an error:
+
+```rust
+use std::path::PathBuf;
+
+use laravel::context;
+
+pub async fn import_contacts(working_dir: PathBuf) -> laravel::Result<()> {
+    context::on_finish(async move || {
+        tokio::fs::remove_dir_all(&working_dir).await?;
+
+        Ok(())
+    });
+
+    // Read and import the contacts...
+
+    Ok(())
+}
+```
+
+Callbacks run in registration order within the same context; a failing or panicking callback is
+reported and the remaining callbacks still run without affecting the response or exit code. For
+HTTP requests they run before the response is sent — spawn a background task instead if they
+shouldn't delay it. `context::on_finish_for(key, ..)` keeps only one pending callback per key
+(calling it again with the same key replaces the earlier one in place), for code that runs
+repeatedly in one request or job.
 
 ## Spawned tasks
 
