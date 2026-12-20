@@ -31,6 +31,12 @@ async fn the_application_returns_a_successful_response(app: Application) {
 }
 ```
 
+Keep `#[laravel::test]` tests that boot an application in `tests/*.rs`, not in a
+`#[cfg(test)] mod tests` block inside `src/`. The attribute expands to `app::testing::...` using
+the library crate name, which is not in scope inside the library's own unit-test module (the
+compiler reports `could not find app in imported crates`). Plain unit tests that need no app can
+stay in `src/` as ordinary `#[test]` functions.
+
 `laravel::testing::prelude` is the app prelude plus the test client traits on `Application` and
 the `json!` macro. `#[laravel::test]` runs sync or async tests; async ones use a current-thread
 Tokio runtime. `#[should_panic]`, `#[ignore]`, and return values behave as in ordinary Rust tests.

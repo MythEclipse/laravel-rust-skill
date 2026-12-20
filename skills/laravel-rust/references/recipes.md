@@ -77,6 +77,89 @@ the guest middleware allows — compute `can_edit`/`can_delete` props with
 module and resolves by handler identity, not URI. `Redirect::back()` depends on `Referer`, so in
 tests add `.from(url)`; when the target page is known, redirect to it explicitly.
 
+## Google OAuth login with an env allowlist
+
+Keep the allowlist in your own config section so `with_envs` in tests works the same as `.env`
+in production (don't read `std::env::var` in handlers — test overrides live in the config `Env`):
+
+```rust
+// src/config/services.rs
+#[derive(Debug, Clone, Section)]
+pub struct Auth {
+    #[env("GOOGLE_ALLOWED_EMAILS")]
+    pub google_allowed_emails: Option<String>,
+}
+
+// helpers
+pub fn google_enabled() -> bool {
+    laravel::config().social.client("google").is_some() // reads GOOGLE_CLIENT_ID/SECRET
+}
+
+pub fn is_allowed_email(email: &str) -> bool {
+    let email = email.trim().to_ascii_lowercase();
+    let Some(entries) = laravel::config().section::<Auth>().google_allowed_emails.clone() else {
+        return false; // empty allowlist denies everyone
+    };
+    entries.split([',', ';', '\n']).map(str::trim).filter(|e| !e.is_empty()).any(|e| {
+        let e = e.to_ascii_lowercase();
+        e == email || e.strip_prefix("*@").is_some_and(|d| email.rsplit_once('@').is_some_and(|(_, h)| h == d))
+    })
+}
+```
+
+Assembly order:
+
+1. Forward migration: `table.string("password").nullable().change()`, add nullable `provider`,
+   `provider_id`, `avatar`, and `table.unique(["provider", "provider_id"])`; change the model
+   `password` to `Option<PasswordHash>` and add the three optional fields (the factory still uses
+   `password: "password"` and compiles).
+2. Handlers: login page annotated `#[laravel::auth::page(login)]` and the home page annotated
+   `#[laravel::auth::page(home)]`; `social::redirect(Provider::GOOGLE)`;
+   `social::user(Provider::GOOGLE)` in the callback, reject missing `verified_email()`, check the
+   allowlist before creating anything, then `auth.login(&user).remember(true)` and
+   `Redirect::intended(home_handler, ())`. Flash denials with
+   `Redirect::to("/login").with("status", "...")` and share `status` from `HandleInertiaRequests`.
+   Logout: `auth.logout().await?` + `inertia.clear_history()`.
+3. Gate UI routes with a small custom `Middleware` (not unconditional `Authenticate`) when login
+   should stay optional in local dev: bypass if `!google_enabled()`, otherwise require
+   `request.authenticated().await?`; on guest GET store `request.session().put("url.intended",
+   request.full_url())` then redirect `/login`, or return JSON 401 when `request.expects_json()`.
+4. Share auth in `HandleInertiaRequests::share`: `let user: Option<User> = request.user().await?;`
+   and a JSON `auth` prop `{ user, googleEnabled }`; in the React sidebar render the user and a
+   `<Link href="/logout" method="post" as="button">` (Inertia adds the CSRF token).
+
+Testing social login (integration test file, see `references/testing.md`):
+
+```rust
+fn with_google() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("GOOGLE_CLIENT_ID", "test-id"),
+            ("GOOGLE_CLIENT_SECRET", "test-secret"),
+            ("GOOGLE_ALLOWED_EMAILS", "allowed@example.com, *@team.example"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = with_google)]
+async fn allowlisted_account_signs_in(app: Application) {
+    let social = social::fake().with(
+        Provider::GOOGLE,
+        social::User::fake("google-1").name("User").verified_email("allowed@example.com"),
+    );
+    app.get("/auth/google/redirect").await.assert_redirect();
+    social.assert_redirected(Provider::GOOGLE);
+    let response = app.get("/auth/google/callback").await;
+    response.assert_redirect_to("/").assert_authenticated();
+    app.get("/").with_cookies_from(&response).await.assert_ok();
+    app.assert_database_has("users", json!({ "email": "allowed@example.com", "provider": "google" })).await;
+}
+```
+
+A rejected callback returns `assert_redirect_to("/login")` + `assert_guest()`, and
+`assert_database_missing("users", json!({ "email": "intruder@example.com" }))` proves the account
+was never created. `social::User::fake("id").unverified_email(..)` covers the unverified path.
+
 ## Validation helpers
 
 Helpers that can fail must return `laravel::Result<T>` and end with `Ok(value)` — `invalid!(field =>
