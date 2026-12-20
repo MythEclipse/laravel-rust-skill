@@ -1,11 +1,89 @@
 > Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
 
-# Migrating an existing Rust service to one Laravel Rust crate
+# Migrating an existing service to one Laravel Rust crate
 
-Use this when porting an existing Axum/workspace service into a single Laravel Rust app, matching
-the shape of the user's reference applications (TeleUploader, GitFerrum, GMW): one package at the
-repository root, `[lib] name = "app"`, `laravel-rust` owning the lifecycle, and no `apps/`
-workspace.
+Use this when porting an existing Rust/Axum service **or a TypeScript/Node monorepo** into a
+single Laravel Rust app, matching the shape of the user's reference applications (TeleUploader,
+GitFerrum, GMW): one package at the repository root, `[lib] name = "app"`, `laravel-rust`
+owning the lifecycle, and no `apps/` workspace.
+
+## Planning a migration (PLAN.md) for a TypeScript/Node monorepo
+
+When the user asks for a plan first ("buatkan plan di PLAN.md untuk migrasi techstack ke laravel
+rust dan bukan monorepo lagi, seperti teleuploader, gitferrum, gmw"), write a root `PLAN.md`
+before touching code. Match the section structure of the user's existing plans
+(`GitFerrum/PLAN.md`, `scraper/PLAN.md`), in this order:
+
+1. **Objective** — target stack, reference apps, numbered success criteria, explicit non-goals
+   (no PHP Laravel, no new workspace/second binary/microservice, no behavior/policy changes,
+   no feature additions).
+2. **Current State (Baseline)** — build/CI/release/deploy layout, per-service runtime table
+   (API, worker, web), full HTTP surface table (method/path/purpose + error envelopes), DB
+   schema column-by-column, worker CLI modes + state/lock paths + systemd timers, and a
+   dead/audit-before-deleting list. Read the real source (`main.ts` mount order, worker
+   `index.ts` mode dispatch, drizzle SQL, deploy units) rather than trusting the README.
+3. **Target State** — root `Cargo.toml` with the pinned `laravel-rust` feature set,
+   `[lib] name = "app"`, `mimalloc`, and the full directory tree with one-line purpose per
+   module. State that old TS sources move to a temporary `legacy/` dir (not built, not
+   deployed) and are deleted in the cleanup phase.
+4. **Mandatory Architecture Constraints** — numbered rules: one crate, scaffold from
+   `laravel new example-app --rust`, framework owns lifecycle, no framework reimplementation,
+   wire compatibility is a hard gate, read the pinned crate `docs/`, no silent behavior
+   changes, audit before deleting runtime assets.
+5. **Stack Mapping** — one table row per current component → target component → notes, covering
+   the whole monorepo: router, RPC, auth, ORM/migrations, config, queue, domain pipeline,
+   external clients, template/prompt engines, tokenizer, frontend, static serving, worker CLI,
+   state/lock files, subprocess wrappers, deploy/CI/release/versioning.
+6. **Configuration / Environment Compatibility** — table of every env var (grouped where
+   related) with current behavior and migration rule; state the rule "no production env var may
+   silently stop working" and that legacy spellings stay accepted in typed config sections.
+7. **Phased Roadmap** — Phase 0 baseline/contract freeze/framework validation (including
+   running `laravel new example-app --rust` in a scratch dir and reading the pinned crate
+   docs), Phase 1 flatten to single-crate scaffold, Phase 2 runtime skeleton/config/DB,
+   Phase 3 auth/dashboard/docs, Phase 4 HTTP surface + domain pipeline, Phase 5 worker CLI +
+   timers + integrations, Phase 6 deploy/CI/release/docs, Phase 7 cutover + cleanup. Each phase
+   lists concrete tasks and explicit exit criteria.
+8. **Endpoint / Surface Migration Checklist** — checkbox per route and per worker mode.
+9. **Testing Strategy** — map every existing test suite to its Rust target, list additional
+   required tests (route inventory snapshot, config compatibility, HMAC, CORS, migration
+   parity, prompt snapshot), and the gate command block (`cargo fmt`, clippy `-D warnings`,
+   `cargo test --locked`, `cargo build --release --locked`, `cargo run -- route:list`, frontend
+   build).
+10. **Risks and Open Questions** — numbered items resolved in Phase 0 (auth/session/hash
+    migration, queue table strategy, dropped RPC transport, prompt/tokenizer parity, framework
+    beta drift, TrustHosts/static route order, runtime resources + `APP_BASE_PATH`, subprocess
+    toolchains, state/lock path contract, single-image release + semantic-release version bump,
+    table naming, observability contract).
+11. **Operating Rules for Implementation Agents** and **Definition of Done** — both numbered,
+    both concrete and testable.
+
+Monorepo-specific things the plan must cover:
+
+- **Three services collapse into one binary.** API server, worker CLI and web SPA become one
+  crate: server routes + framework console commands (one command per worker mode, preserving
+  flag names, precedence order, gates like `PR_AGENT_SYNC_HOOKS=1`, exit codes and stdout report
+  lines) + Inertia/React frontend. Do not keep a second service or a second binary crate.
+- **Preserve the ops contract, not just HTTP.** Systemd timers keep their schedules and invoke
+  the same binary with the mode flags; `run-worker.sh` env mapping (secrets exported by
+  `bws-exec` are only visible after it execs, so mapping must stay in a shell wrapper);
+  `/tmp` lock/state/workdir paths and `PrivateTmp=false` stay unchanged; templates and helper
+  scripts (`hermes-driver.py`) ship in the deploy payload.
+- **SPA + RPC transport is replaced by Inertia + framework routes.** The bundled SPA is the
+  only consumer of an oRPC/tRPC-style `/rpc/*` surface; audit other consumers in Phase 0,
+  keep `/api/docs*` working via a route catalog + parity test, and record the transport change
+  as deliberate.
+- **Auth migration is a data decision.** Existing better-auth/NextAuth-style `user`, `session`,
+  `account`, `verification` tables and password hashes may not match framework sessions/hashing;
+  plan a per-request allowlist re-check, a documented re-seed/reset for password accounts, and
+  the fact that existing sessions are invalidated.
+- **Prompt/tokenizer parity is a test gate.** Prompt templates (Nunjucks/Jinja) and token
+  counting (`js-tiktoken`) must reproduce the existing prompt snapshot byte-for-byte; name the
+  Rust replacement (MiniJinja or embedded templates, `tiktoken-rs`) and keep the snapshot
+  fixture unchanged.
+- **Queue table is a data migration.** A custom DB queue (`review_queue_jobs` etc.) does not
+  become framework `jobs` automatically; decide in Phase 0 whether to migrate pending rows or
+  keep the existing table, and preserve dedupe key, coalesced rerun, retry/backoff, boot
+  requeue and history-row healing.
 
 ## Procedure
 

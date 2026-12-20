@@ -40,6 +40,7 @@ published crate, so the same Markdown is available offline at
 - Dispatching jobs, defining workflows or schedules, sending mail/notifications
 - Writing tests, console commands, or configuring feature flags
 - Debugging session/cache/queue driver configuration
+- Planning or executing a migration of an existing service (including a TypeScript/Node monorepo) to one Laravel Rust crate — see `references/migrating-existing-service.md` for the PLAN.md structure
 
 Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 
@@ -90,7 +91,7 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 | Package development | references/packages.md | packages |
 | Testing | references/testing.md | testing |
 | Worked combinations & gotchas | references/recipes.md | cross-cutting: relation writes, relation filters, enum/date columns, guest-or-user access, redirects, frontend checks |
-| Migrating an existing Rust/Axum service | references/migrating-existing-service.md | cross-cutting: flatten a workspace, contract freeze, framework replacement order, deploy/assets |
+| Migrating an existing service (Rust/Axum or TypeScript/Node monorepo) | references/migrating-existing-service.md | cross-cutting: PLAN.md shape, flatten a workspace, contract freeze, framework replacement order, deploy/assets |
 
 68 guides in 11 sections; `docs/documentation.md` is the index (not published as a page), and
 `docs/upgrade.md` holds the per-release breaking changes (also not published — read it from the
