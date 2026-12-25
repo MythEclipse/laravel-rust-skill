@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Queues, workflows, tasks, events, broadcasting, and WebSockets
 
@@ -131,7 +131,10 @@ ProcessPodcast { podcast }.dispatch_sync().await?;
 queue::bulk(jobs).on_queue("notifications").await?;
 ```
 
-Awaiting `dispatch` returns the `JobId` that `attempt.id()` and the failed-job commands expose.
+Awaiting `dispatch` returns `Option<JobId>`: `Some(id)` when the job was pushed (or held for a database
+transaction to commit), matching `attempt.id()` and the failed-job commands, and `None` when a
+[unique job](#unique-jobs) was skipped because another dispatch already holds its lock (0.5.0). A
+job that isn't unique always returns `Some`.
 `delay` accepts a span, a `Timestamp`, or a `ZonedDateTime`; `sync` ignores delays. Only
 `.on_connection`, `.on_queue`, and `.delay` exist on the pending dispatch (plus `.on_group` and
 `.deduplication_id` for SQS FIFO) — there is no `.sync()` or `.after_commit()` modifier.
@@ -139,11 +142,13 @@ Dispatching inside `db::transaction` **already** waits for commit and is discard
 if the push fails after commit the transaction returns that error, so retry the dispatch rather
 than the transaction. `dispatch_sync` runs the job through its normal lifecycle immediately,
 even inside an open transaction (so it sees uncommitted writes), and returns `handle`'s error.
-`queue::bulk` takes one job, an iterator of one type, or a tuple of mixed types, returns their
-`JobId`s in order, and may leave earlier jobs queued if a later push fails.
+`queue::bulk` takes one job, an iterator of one type, or a tuple of mixed types, returns
+`Vec<Option<JobId>>` in order (0.5.0) — `None` for each unique job skipped because its lock is held —
+and may leave earlier jobs queued if a later push fails. `queue::chain` returns
+`Option<ChainDispatched>` (0.5.0): `None` when the first job's unique lock is held.
 
-Unique jobs (0.4.0): `#[job(unique)]` makes Laravel silently ignore duplicate dispatches while an
-instance is queued or running, across all connections and queues; the lock releases when the job
+Unique jobs (0.4.0; dispatch results became `Option` in 0.5.0): `#[job(unique)]` makes Laravel
+silently ignore duplicate dispatches while an instance is queued or running, across all connections and queues; the lock releases when the job
 finishes or fails permanently. It uses atomic cache locks, so dispatchers and workers must share
 one cache store (`database`/`redis`). Add `fn unique_id(&self) -> impl Display` to allow one job
 per record (e.g. per product id), and use `#[job(unique_for = 1.hours())]` instead of `unique` to
@@ -905,7 +910,7 @@ The server is enabled by the optional `reverb` Cargo feature, off by default so 
 don't run it don't compile its dependencies:
 
 ```toml
-laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs", "reverb"] }
+laravel-rust = { version = "0.5", features = ["database-postgres", "redis", "sqs", "reverb"] }
 ```
 
 Enabling `reverb` registers the `reverb:start` command. The feature is needed only to run the

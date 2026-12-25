@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Package development
 
@@ -270,6 +270,21 @@ cargo add --dev laravel-rust --no-default-features --features minijinja
 
 In debug builds Laravel reads embedded files directly from your package directory, so template edits
 appear without recompiling (adding a new file still needs a rebuild).
+
+## Translations
+
+A package may ship its own translation files in a `lang` directory and register them in its
+service provider so they are embedded in the compiled binary (0.5.0):
+
+```rust
+fn register(&self, app: &mut Registrar) {
+    app.translations(laravel::embed!("lang"));
+}
+```
+
+When the application's own `lang/` files translate the same text, the application's translation
+wins, so a package's wording can be overridden without editing the package. See
+`references/localization.md`.
 
 ## Assets
 

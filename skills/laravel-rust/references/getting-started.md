@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Getting started
 
@@ -300,6 +300,7 @@ timeout is 10 seconds. Read it as `Section<Stripe>` in a handler or
 | `opentelemetry` | Trace export over OTLP, configured by the `OTEL_*` variables |
 | `reverb` | The `reverb:start` command for local WebSocket development |
 | `search` | Full-text search over models; also needs `database` plus a driver |
+| `ai` | The AI SDK (`laravel::ai`): agents, tools, structured output, streaming, images, audio, transcriptions, embeddings, classification — see `references/ai-sdk.md` |
 
 ## Cargo build artifacts and disk space
 
@@ -403,6 +404,28 @@ Commit `.agents/skills/upgrading-laravel-rust/SKILL.md` so later upgrades only n
 prompt.
 
 ### Breaking changes by release
+
+**v0.5.0** — from `docs/upgrade.md`:
+
+- Dispatching a job now returns an `Option` (0.5.0): `queue::dispatch(job).await?` → `Option<JobId>`,
+  `queue::bulk(jobs).await?` → `Vec<Option<JobId>>`, `queue::chain(jobs).await?` →
+  `Option<ChainDispatched>`. `None` means a unique job was skipped because its lock is held; a
+  non-unique job always returns `Some`. Calls that ignore the result don't change; anything that
+  stores/returns the ID must handle `None`. Search for `JobId`/`ChainDispatched` and `let` bindings
+  of the three calls.
+- `retry_on_lost_connection` has been removed: Laravel retries reads and writes once on a new
+  connection after a lost connection (not cursors, not inside a transaction; a committed write
+  can be applied twice — protect such writes with a unique index). Delete each call; search `src/`,
+  `database/`, `tests/`.
+- `config::app::App` gained `locale` and `fallback_locale` (from `APP_LOCALE`/`APP_FALLBACK_LOCALE`,
+  both default `en`). Struct literals listing every field no longer compile — add both or
+  `..App::from_env(env)`.
+- Behavioural: IPv6 guest rate limits and login throttling count a `/64` network as one client
+  (IPv4 stays per address); build custom keys with `request.ip_network()`. `Auth::validate` now
+  works on routes without a session when a session guard is registered. `update!`/`UpdateBuilder`
+  keep an explicit `updated_at` equal to the stored value.
+- New: AI SDK (`ai` feature), Localization (`lang/` JSON files, `lang::get!`/`lang::choice!`,
+  `lang:publish`), text embeddings in `db::vector`/`similar_to`/search when `ai` is enabled.
 
 **v0.4.0** — from `docs/upgrade.md`:
 

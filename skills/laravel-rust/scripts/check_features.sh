@@ -29,6 +29,6 @@ Enable exactly one: database-sqlite | database-postgres | database-mysql
 (enabling bare `database` is a compile error).
 
 [dependencies]
-laravel-rust = { version = "0.4", features = ["database-sqlite"] }
+laravel-rust = { version = "0.5", features = ["database-sqlite"] }
 EOF
 exit 1

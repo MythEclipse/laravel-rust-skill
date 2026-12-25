@@ -2,14 +2,14 @@
 name: laravel-rust
 description: "Builds and debugs Rust apps using the laravel-rust crate."
 license: MIT
-compatibility: Rust 1.99+ (edition 2024); laravel-rust 0.4.x; `database` is optional, but enabling it without sqlite/postgres/mysql is a compile error
+compatibility: Rust 1.99+ (edition 2024); laravel-rust 0.5.x; `database` is optional, but enabling it without sqlite/postgres/mysql is a compile error
 metadata:
   author: rizalaslams
-  version: "0.3.0"
+  version: "0.4.0"
   category: development
   repository: https://github.com/MythEclipse/laravel-rust-skill
-  crate-version: "0.4.0"
-  content-verified: "2026-12-19"
+  crate-version: "0.5.0"
+  content-verified: "2026-12-25"
   tags: "rust, laravel, axum, sqlx, web-framework"
 ---
 
@@ -20,18 +20,20 @@ handlers, validation, sessions, database, queues, mail and testing in one crate.
 Handlers are Axum handlers; the crate re-exports `axum`.
 
 Content verified against the official guides at <https://laravel.com/rust/docs> on
-2026-12-19. Those guides are rendered from the `docs/` folder shipped inside the
+2026-12-25. Those guides are rendered from the `docs/` folder shipped inside the
 published crate, so the same Markdown is available offline at
-`~/.cargo/registry/src/*/laravel-rust-0.4.0/docs/` once the crate is fetched.
+`~/.cargo/registry/src/*/laravel-rust-0.5.0/docs/` once the crate is fetched.
 
 ## Version & Compatibility
 
-- Latest checked: laravel-rust `0.4.0` (the version `laravel new example-app --rust` scaffolds), MSRV Rust `1.99`, edition 2024. `0.3.0` notes below still apply where not superseded.
+- Latest checked: laravel-rust `0.5.0` (the version `laravel new example-app --rust` scaffolds), MSRV Rust `1.99`, edition 2024. `0.4.0`/`0.3.0` notes below still apply where not superseded.
+- `0.5.0` breaking changes (full list in `docs/upgrade.md`): `queue::dispatch` returns `Option<JobId>` (`None` when a unique job is skipped), `queue::bulk` `Vec<Option<JobId>>`, `queue::chain` `Option<ChainDispatched>`; `Query::retry_on_lost_connection` is removed (lost-connection retry is now automatic for reads and writes outside cursors/transactions); `config::app::App` gained `locale` and `fallback_locale` fields (`APP_LOCALE`, `APP_FALLBACK_LOCALE`, both default `en`) — add `..App::from_env(env)` to struct literals. Behavioural: IPv6 guest limits and login throttling count a `/64` network together (use `request.ip_network()` for custom keys); `Auth::validate` works on routes without a session when a session guard is registered; `update!` keeps an explicit `updated_at` value.
+- `0.5.0` new features: **AI SDK** (`ai` feature: agents, tools, structured output, streaming, images, audio, transcriptions, embeddings, classification — see `references/ai-sdk.md`) and **Localization** (`lang::get!`/`lang::choice!`, JSON files in `lang/`, `lang:publish`, mail/notification recipient locales — see `references/localization.md`); vector queries and search embedding accept plain text when `ai` is enabled.
 - `0.4.0` breaking changes (full list in `docs/upgrade.md`): validation choices are arrays (`one_of(["draft", "published"])`, enum variants directly, conditional rules match any array value — compare a whole array with `required_if(ids, json!([1, 2]))`); `#[model]` generates a `load_where` method (rename clashing fields, keep the column with `#[column("load_where")]`); `laravel::str::Ulid` is its own lowercase type (`laravel::str::ulid()`, not `Ulid::new()`); sticky DB connections default to true (`DB_STICKY=false` opts out); scoped nested route bindings between unrelated models answer `500` (add the relationship or `.without_scoped_bindings()`); `RequestGuard::user` takes `&mut Request`; `S3Disk`/`TypesenseEngine` gained fields (use `..S3Disk::from_env(env)` in literals); `first_or_create`/`update_or_create` require a lookup condition at compile time; queue `jobs` index is `(queue, id)`.
 - `0.4.0` changes that bite when porting older code: handlers take `laravel::http::Query<T>` (struct must carry `#[laravel::query]`, which itself derives `Deserialize` — drop `Deserialize` from your `#[derive(..)]` or get `E0119`), path params are `laravel::routing::Params as Path`, middleware is an `async fn(Request, Next) -> Response` marked `#[laravel::http::middleware]` and attached per route group via `route.middleware(mw).group(|route| { ... })`, and `req.current_route()` returns `None` in global middleware (attach after routing to read `route.uri()`).
 - Laravel for Rust is in **beta**: releases before 1.0 may include breaking changes to APIs and configuration.
 - The `0.x` branch on GitHub runs ahead of the published crate; guides there and the **Unreleased** section of `CHANGELOG.md` describe APIs the released crate does not have yet. **Trust the version-matched `docs/` folder inside the crate, not `main`/`0.x`.**
-- If the project pins a different `0.4.x` (or an older `0.3.x`), re-verify affected signatures against its own bundled `docs/` before writing code.
+- If the project pins a different `0.5.x` (or an older `0.4.x`/`0.3.x`), re-verify affected signatures against its own bundled `docs/` before writing code.
 
 ## When to Use
 
@@ -56,7 +58,7 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 - Settings come from `.env` (via `Env`) **and** typed config files in `src/config/`
   (`#[config::section]`). Misspelled settings are compile errors.
 - Features are Cargo flags: `inertia`, `minijinja` (defaults); `database-sqlite|postgres|mysql`,
-  `redis`, `s3`, `sqs`, `ses`, `opentelemetry`, `reverb`, `search`.
+  `redis`, `s3`, `sqs`, `ses`, `opentelemetry`, `reverb`, `search`, `ai`.
 - Enabling `database` without a driver feature is a compile error.
 - A route is identified by its **handler**, so links use `route!(handler, params)` and
   `redirect!(handler, params)` rather than URI strings.
@@ -89,13 +91,15 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 | Console commands, scheduling, utilities | references/console-scheduling.md | console, scheduling, strings, time, lottery |
 | Logging and tracing | references/logging-tracing.md | logging, tracing |
 | Package development | references/packages.md | packages |
+| AI SDK: agents, tools, streaming, embeddings, images, audio, classification | references/ai-sdk.md | ai |
+| Localization: translations, plurals, validation/mail messages, recipient locales | references/localization.md | localization |
 | Testing | references/testing.md | testing |
 | Worked combinations & gotchas | references/recipes.md | cross-cutting: relation writes, relation filters, enum/date columns, guest-or-user access, redirects, frontend checks |
 | Migrating an existing service (Rust/Axum or TypeScript/Node monorepo) | references/migrating-existing-service.md | cross-cutting: PLAN.md shape, flatten a workspace, contract freeze, framework replacement order, deploy/assets |
 | Live end-to-end verification and desktop clients with a local control plane | references/live-e2e-and-desktop.md | cross-cutting: real DB/model run sweep, bounded live runs, auto-start backend from desktop, single-command launcher |
 | SQLite local/desktop app: default connection, zero-config bootstrap, Postgres→SQLite data migration | references/sqlite-local-app.md | cross-cutting: sqlite-only Cargo feature, `Database` default config, in-memory tests, JSON/timestamp row conversion |
 
-68 guides in 11 sections; `docs/documentation.md` is the index (not published as a page), and
+70 guides in 12 sections; `docs/documentation.md` is the index (not published as a page), and
 `docs/upgrade.md` holds the per-release breaking changes (also not published — read it from the
 crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guide>`.
 
@@ -116,7 +120,11 @@ crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guid
 | `one_of("draft")` / `not_one_of("x")` / `contains("x")` / `doesnt_contain("x")` | 0.4.0 takes arrays only | `one_of(["draft"])`, or pass enum variants directly |
 | `required_if(ids, [1, 2])` expecting a whole-array compare | 0.4.0 conditional rules match any value in the list | `required_if(ids, json!([1, 2]))` |
 | `Ulid::new()` | 0.4.0 `laravel::str::Ulid` is its own lowercase type with no `new` | `laravel::str::ulid()`; lowercase existing uppercase keys in a migration |
-| `retry_on_lost_connection()` | Removed in 0.4.0 (connections ping after 1 s idle and retry once automatically) | Delete the call |
+| `retry_on_lost_connection()` | Removed in 0.5.0 — Laravel now retries a query once on a lost connection by default (not cursors or in a transaction) | Delete the call; give writes that must not repeat a unique index |
+| `let id: JobId = queue::dispatch(job).await?;` / storing `bulk`/`chain` results | 0.5.0 returns `Option<JobId>`, `Vec<Option<JobId>>`, `Option<ChainDispatched>` — `None` when a unique job's lock is held | Handle `None`, or `unwrap()` for jobs that are never unique |
+| `App { .. }` struct literal after upgrading to 0.5.0 | `config::app::App` gained `locale` and `fallback_locale` — the literal no longer compiles | Add both fields (`APP_LOCALE`/`APP_FALLBACK_LOCALE`, default `en`) or spread `..App::from_env(env)` |
+| Custom rate-limit key built from `request.ip()` | 0.5.0 counts an IPv6 `/64` network as one client for guest limits and login throttling; a bare `ip()` key lets an attacker rotate addresses | Use `request.ip_network()` for the same behaviour |
+| `db::vector("some text")` / `similar_to(col, "text", ..)` without the `ai` feature | Text targets are generated only when `ai` is enabled | Enable `features = ["ai"]` and set `AI_EMBEDDINGS_PROVIDER`, or pass a vector (`Vec<f32>`, `&[f32]`, `db::Vector`, `ai::Embedding`) |
 | Nested `{child}` route binding between unrelated models | 0.4.0 answers `500` naming both models | Add the relationship or `.without_scoped_bindings()` |
 | Expecting 419 on CSRF failure | Wrong status since 0.3.0 | It is `403` with `TokenMismatch` and `X-CSRF-Error: token-mismatch` |
 | `#[validate(...)]` without `anyone`/`authenticated`/`authorize` | Does not compile | Every validated request type states who may submit it |

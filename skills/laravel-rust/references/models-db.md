@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Database, queries, and models
 
@@ -518,6 +518,8 @@ Bulk updates never instantiate models, so hooks and events do not run.
 
 `+=`/`-=` inside `update!` emit an atomic `views = views + 1` for integer, float, and `Decimal`
 columns; `post.increment(Post::views, 1)` and `post.decrement(Post::votes, 1)` do the same.
+Since 0.5.0 `update!` and `UpdateBuilder` keep an explicit `updated_at` value even when it equals
+the value the model already holds, instead of replacing it with the current time.
 
 `destroy([1, 2, 3])` loads each model before deleting so hooks and events still run and returns
 the count. `delete` on a query deletes matching rows directly and skips both. Model query deletes
@@ -1110,11 +1112,15 @@ A query using another database's method fails when it runs. PostgreSQL stems wor
 MySQL's `boolean()` errors on input like `taylor@example.com` or `C++` — use it only for terms your
 application writes.
 
-Vector similarity (PostgreSQL with `pgvector`, or MariaDB 11.7+): store with `db::vector(&embedding)`
-and query with `similar_to(column, embedding, min_similarity)`, which orders the closest matches
-first (cosine similarity, -1 to 1). The embedding must match the column's dimensions.
-`col("embedding").cosine_distance(&embedding)` is an expression you may select, filter, and order
-by, and `db::Vector` decodes a stored vector.
+Vector similarity (PostgreSQL with `pgvector`, or MariaDB 11.7+). With the `ai` feature, pass a
+plain string and Laravel generates (and caches) the embedding: store with
+`db::vector("Napa Valley has great wine.")` and query with
+`similar_to(column, "best wineries in Napa Valley", min_similarity)`, which orders the closest
+matches first (cosine similarity, -1 to 1). Without `ai`, pass a vector (`Vec<f32>`, `&[f32]`,
+`db::Vector`, `ai::Embedding`) instead. The embedding must match the column's dimensions.
+`col("embedding").cosine_distance(target)` accepts a string or a vector and returns an expression
+you may select, filter, and order by; `db::Vector` decodes a stored vector. See
+`references/ai-sdk.md` for generating, caching, and querying embeddings.
 
 ### Ordering, grouping, limit, offset
 
@@ -1545,7 +1551,8 @@ table.vector("embedding", 3).index();
 `.index()` on a `vector` column creates a cosine-distance vector index (HNSW with
 `vector_cosine_ops` on PostgreSQL, `VECTOR INDEX ... DISTANCE=cosine` on MariaDB). Inside `alter`,
 call `table.vector_index("embedding")` rather than `table.index("embedding")`. MariaDB indexes at
-most one vector column per table, and that column must be `NOT NULL`.
+most one vector column per table, and that column must be `NOT NULL`. With the `ai` feature the
+column can be filled from a plain string (`db::vector("text")`, see `references/ai-sdk.md`).
 
 ### Changing large tables
 
@@ -2171,6 +2178,13 @@ outside a transaction when DDL invalidates a plan (`0A000`/`26000`), and bind na
 columns from Rust strings/`#[derive(Enum)]` without casts. Because string, `Ulid`, JSON, and
 `Vector` bindings let PostgreSQL infer their type, raw SQL that gives no hint (e.g.
 `concat('%', $1, '%')` or `($1 IS NULL OR status = $2)`) needs an explicit cast like `$1::text`.
+
+Lost connections (0.5.0): before reusing a connection Laravel pings it if it has been idle for
+more than one second (no pings while the pool is idle). If the connection drops while a query
+runs, Laravel reconnects and runs the query once more — reads and writes, except cursors and
+queries inside a transaction. A write the database committed before the drop can be applied
+twice; give writes that must not repeat a unique reference and enforce it with a unique index.
+`retry_on_lost_connection()` no longer exists — delete calls to it.
 
 ### Raw queries
 

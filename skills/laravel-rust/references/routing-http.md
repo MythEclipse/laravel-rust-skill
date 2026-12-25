@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Routing, handlers, middleware, and HTTP
 
@@ -898,6 +898,7 @@ request.origin();      // "https://example.com"
 request.host();        // "example.com"
 request.is_secure();   // bool
 request.ip();          // IpAddr
+request.ip_network();  // IPv4 address or IPv6 network, e.g. "2001:db8::/64" (0.5.0)
 request.method();      // Method
 
 request.header("user-agent");    // Option<&str>
@@ -1857,8 +1858,11 @@ route.get("/status", status::show).without_middleware::<Throttle>();
 ### How requests are counted
 
 Each client gets its own counter. Authenticated users are keyed by user ID, so all their requests
-share one limit across devices and IPs; guests are keyed by IP as resolved by your trusted proxies.
-The user is resolved from the session or from a request guard like `ApiTokens`, and request guards
+share one limit across devices and IPs; guests are keyed by the client address as resolved by
+your trusted proxies. Since 0.5.0 each IPv4 address gets its own limit, while IPv6 addresses on
+the same `/64` network share one, so changing addresses within that network doesn't reset the
+count. Build custom keys from `request.ip_network()` to get the same behavior. The user is
+resolved from the session or from a request guard like `ApiTokens`, and request guards
 authenticate inside `Authenticate::via`, so attach `Throttle` **after** it:
 
 ```rust

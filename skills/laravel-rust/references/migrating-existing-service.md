@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Migrating an existing service to one Laravel Rust crate
 
@@ -152,7 +152,7 @@ GitHub Actions, never a local `docker build`.
 ## Procedure
 
 0. **Scaffold from the official starter, do not hand-write the skeleton.** The user requires
-   `laravel new example-app --rust` (current CLI scaffolds laravel-rust 0.4.x) and requires
+   `laravel new example-app --rust` (current CLI scaffolds laravel-rust 0.5.x) and requires
    the starter to be copied **in full** — skills, `AGENTS.md`, configs, migrations, resources
    and tests included, not a cherry-picked `Cargo.toml` + `src/app.rs`. Run it in a scratch
    dir, record its complete file list as a manifest, copy the whole tree into the repo, then

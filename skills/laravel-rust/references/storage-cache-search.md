@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Files, cache, Redis, search, feature flags, HTTP client
 
@@ -474,7 +474,13 @@ let ranked = Post::search(terms).hybrid().weights(1.0, 2.0).paginate(15).await?;
 Meilisearch, Typesense, and Turbopuffer keep the vector in the index, so no column is needed; on
 `database` the vector lives in a nullable `embedding` column (`table.vector("embedding", 1536)`,
 pgvector or MariaDB 11.7+, `.index()` for HNSW on PostgreSQL) and the struct needs no field for it.
-Register the embedder in `src/app.rs`: `app.search().embed_with(|texts: Vec<String>| async move { Ok(Vec::<Vector>::new()) })`
+When the `ai` feature is enabled (0.5.0), Laravel generates embeddings automatically using your
+configured `AI_EMBEDDINGS_PROVIDER` and the dimensions declared on your model, with document and
+query hints and caching handled for you — no setup in `src/app.rs` is needed (see
+`references/ai-sdk.md`). Without `ai`, or to override the embedder (another provider/model),
+register an embedder function with
+`app.search().embed_with(|texts: Vec<String>| async move { Ok(Vec::<Vector>::new()) })` in
+`src/app.rs`
 — one `laravel::db::Vector` per input, up to 100 rows per call. By default it embeds all non-empty
 text-marked fields joined by blank lines; `embedding_input()` overrides the text (and syncs on
 every update unless you also override `needs_reindex`), and blank text skips the embedder and

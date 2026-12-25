@@ -34,7 +34,7 @@ from it without checking that the API exists in the released crate.
             ~/.cargo/registry/src/*/laravel-rust-<new>/docs
    ```
 
-   `docs/documentation.md` is the table of contents: 71 guides in 11 sections. A new file
+   `docs/documentation.md` is the table of contents: 70 guides in 12 sections. A new file
    there means a new reference section, and `upgrade.md` lists the breaking changes for the
    release — read it first, and mark anything under **Unreleased** as unreleased rather than
    describing it as current behaviour.
@@ -52,7 +52,8 @@ from it without checking that the API exists in the released crate.
      `compatibility` line
    - `metadata.json`: `upstream.crate-version`, `upstream.content-verified`, `date`
    - `README.md` version-policy section
-   - `scripts/check_features.sh` — the `version = "0.3"` in its error template
+   - `scripts/check_features.sh` — the `version = "0.5"` in its error template
+   - `scripts/verify.sh` — the `crate` pin and the `version = "0.5"` manifests it writes
 
 6. **Validate**
 

@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Validation
 
@@ -789,7 +789,9 @@ email: String,
 
 A missing email reads "Please enter your email address."; an invalid one reads "The email
 address field must be a valid email address." Labels change the message, not the field's key in
-`errors`. A rule that mentions another field uses that field's label too.
+`errors`. A rule that mentions another field uses that field's label too. Since 0.5.0 these
+messages and labels are translated through `lang/<locale>.json` — add the English template and
+the label as keys (see `references/localization.md`).
 
 For a list, put whole-list rules (like `distinct`) on the field and item rules inside `each(..)`,
 and chain `.label(..)` onto `each(..)` to name the items:
