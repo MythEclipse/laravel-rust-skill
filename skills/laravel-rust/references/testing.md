@@ -779,4 +779,47 @@ are tested with `.sends_signal(Signal::Interrupt)`. Tests don't wait for a comma
 and commands run their real side effects (`key:generate` rewrites `.env`; `serve` can't run in a
 test).
 
+## Porting a legacy Vitest suite
+
+When a TypeScript/Node service is migrated to one Laravel Rust crate, port the legacy tests
+file-by-file and keep the legacy assertions, adapting only the seam:
+
+- Pure helpers and parsers stay ordinary `#[test]` functions (no app needed).
+- Anything calling `laravel::http::client`, `laravel::config`, `url::to`, or a provider that uses
+  them panics outside an application context ("can only be used inside the application"). Use
+  `#[laravel::test] async fn name(_app: Application)` instead of `#[tokio::test]`.
+- Replace `vi.fn()`/injected fetch with a local `TcpListener` HTTP stub (record requests, script
+  responses, `Connection: close`); point the code under test at it through a config base URL.
+  If a base URL is hardcoded (e.g. `https://api.github.com`), thread the existing config base URL
+  through the function instead of trying to mock the network.
+- Replace injected `exec` with real child processes, fake shell scripts placed first on `PATH`, and
+  temp directories. Never touch the live `/tmp` lock/state paths or real webhooks; strip
+  `DISCORD_WEBHOOK_URL`, `DISCORD_ALERT_WEBHOOK_URL`, `PR_AGENT_NOTIFY_URL` and agent API keys.
+- Env-mutating tests race other tests in the same binary (cargo runs them in parallel): put all
+  env assertions for one feature in a single sequential `#[test]`, restore the previous values,
+  and use absolute interpreter paths (`/bin/sh`) elsewhere so PATH mutations cannot break them.
+- A shared `tests/common/mod.rs` helper is compiled into every integration-test crate separately,
+  so helpers used by only one test file trigger `dead_code` under `cargo clippy --all-targets --
+  -D warnings` in CI. Start the helper module with `#![allow(dead_code)]`.
+- While sibling test files are still being written by parallel workers, run `cargo test --test
+  <your_file>` (it compiles only the lib and that target) and `rustfmt --edition 2024 <files>`;
+  a workspace-wide `cargo fmt` fails on half-written untracked files, and `git add -A` would stage
+  them. Stage only your own paths.
+
+Framework test API details that differ from Vitest/Node:
+
+- Test client has `get/post/put/patch/delete` only; for OPTIONS/CORS preflight use
+  `app.request(laravel::http::Method::OPTIONS, path)`.
+- `db::query!` captures locals by name, not named bind args: `let key = ..; db::query!("... WHERE key = {key}")`.
+  Model rows: `User::all().await?` (there is no `query!(User)` macro).
+- `#[config::section]` functions may take `env: &Env` to read legacy variables; construct an Env
+  in unit tests with `[(k, v)].into_iter().collect()` and assert the legacy names (seconds vs
+  milliseconds, integer-percent temperature, provider base URL names) from the old config module.
+- Google OAuth/allowlist flow: `laravel::auth::social::fake().with(Provider::GOOGLE,
+  SocialUser::fake("id").name(..).verified_email(..))`, `.unverified_email(..)` for the rejection
+  arm, `.denied(Provider::GOOGLE)` for cancellation; assert the DB user row and redirect.
+- Console commands: `app.command("admin:create --email=.. --password=..").await.assert_successful()`.
+- Form validation failures redirect back (`302`) without a `Referer`; JSON requests with
+  `Accept: application/json` answer `422`.
+
 Guides: <https://laravel.com/rust/docs/testing>
