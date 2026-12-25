@@ -1,3 +1,5 @@
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — cross-cutting guide (no single official page); re-verify before relying on signatures if the project pins a different 0.5.x.
+
 # Live End-to-End Verification and Desktop Clients
 
 ## Live end-to-end verification

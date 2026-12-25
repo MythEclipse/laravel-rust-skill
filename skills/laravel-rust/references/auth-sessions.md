@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Authentication, authorization, sessions, and security
 
@@ -162,8 +162,10 @@ pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redi
 the user logs in. Reaching the limit returns a validation error on the login field telling the
 user how many seconds to wait (five per minute = one attempt back every 12 seconds). The key
 ignores case, accents, and surrounding whitespace in the email/username and includes the client
-IP address. For a custom key or a `429` instead, use `rate_limit::{attempt, clear}` (or
-`check`/`hit` when only failed attempts should count) from the rate-limiting guide.
+network: since 0.5.0 an IPv4 address or an IPv6 `/64` network, so rotating addresses within the
+network doesn't reset the count. For a custom key or a `429` instead, use
+`rate_limit::{attempt, clear}` (or `check`/`hit` when only failed attempts should count) from the
+rate-limiting guide; build the key from `request.ip_network()` to match.
 
 ### Other login paths
 
@@ -179,7 +181,9 @@ IP address. For a custom key or a `429` instead, use `rate_limit::{attempt, clea
 
 To handle a failed login yourself, call `validate` before `login` — `validate` checks the
 credentials and returns `Option<User>` without signing the user in, so you can log failures or
-tell suspended users why they're locked out:
+tell suspended users why they're locked out. Since 0.5.0 `Auth::validate` also works on routes
+without a session (stateless `/api/*` login endpoints, routes authenticated by a `RequestGuard`)
+whenever the application registers a session guard for the user type:
 
 ```rust
 let Some(user) = auth.validate(&form.email, &form.password).await? else {
@@ -1214,8 +1218,9 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
 `CredentialsValidated<U>`, `LoginFailed<U>`, `LoggedIn<U>`, `UserAuthenticated<U>`,
 `LoggedOut<U>`, `CurrentDeviceLoggedOut<U>`, `OtherDevicesLoggedOut<U>`,
 `PasswordResetLinkSent<U>`, `PasswordReset<U>`, and `EmailVerified<U>`. Listen with a normal
-`#[listener]` (e.g. update `last_login_at` on `LoggedIn<User>`). `LoggedIn.remember` says a
-remember cookie logged the user in; `AttemptingLogin`, `LoginFailed`, and `LoginThrottled` carry
+`#[listener]` (e.g. update `last_login_at` on `LoggedIn<User>`). Since 0.5.0 `LoggedIn.remember`
+is `true` both when a user logs in with "remember me" enabled and when their remember cookie logs
+them back in — check `auth.via_remember()` on the request to tell the two apart; `AttemptingLogin`, `LoginFailed`, and `LoginThrottled` carry
 `event.login` (never the password); `LoginFailed.user` holds the matching user or `None`. Your
 sign-up handler dispatches `Registered { user }` itself with `laravel::event::dispatch(..).await?`
 after creating the user and before `login`. Request guards and `acting_as` in tests do not fire

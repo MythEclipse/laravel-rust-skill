@@ -15,7 +15,7 @@ bad() { printf 'FAIL: %s\n' "$*" >&2; fail=1; }
 # 1. Manifest parses and pins the version we claim.
 jq -e . "$skill/metadata.json" > /dev/null || bad "metadata.json is not valid JSON"
 crate=$(jq -r '.upstream["crate-version"]' "$skill/metadata.json")
-[ "$crate" = "0.4.0" ] || bad "metadata.json pins crate $crate, expected 0.4.0"
+[ "$crate" = "0.5.0" ] || bad "metadata.json pins crate $crate, expected 0.5.0"
 grep -q "crate-version: \"$crate\"" "$skill/SKILL.md" || bad "SKILL.md crate-version != $crate"
 grep -q "version: \"$(jq -r .version "$skill/metadata.json")\"" "$skill/SKILL.md" \
   || bad "SKILL.md metadata.version != metadata.json version"
@@ -72,8 +72,8 @@ bash -n "$skill/scripts/check_features.sh" || bad "check_features.sh syntax"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf '[dependencies]\nlaravel-rust = { version = "0.4", features = ["database-postgres"] }\n' > "$tmp/good.toml"
-printf '[dependencies]\nlaravel-rust = { version = "0.4", features = ["inertia"] }\n' > "$tmp/bad.toml"
+printf '[dependencies]\nlaravel-rust = { version = "0.5", features = ["database-postgres"] }\n' > "$tmp/good.toml"
+printf '[dependencies]\nlaravel-rust = { version = "0.5", features = ["inertia"] }\n' > "$tmp/bad.toml"
 bash "$skill/scripts/check_features.sh" "$tmp/good.toml" > /dev/null \
   || bad "check_features.sh rejected a valid driver"
 if bash "$skill/scripts/check_features.sh" "$tmp/bad.toml" > /dev/null 2>&1; then

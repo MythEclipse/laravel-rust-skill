@@ -4,6 +4,35 @@ Changes made in this fork (`MythEclipse/laravel-rust-skill`) on top of upstream
 (`rizalaslams/laravel-rust-skill`). Upstream has no changelog of its own, so this file covers
 only what the fork changes.
 
+## [0.4.0] — 2026-12-25
+
+Retargeted the skill from laravel-rust 0.4.0 to laravel-rust **0.5.0**, verified against the
+`docs/` bundled in the published 0.5.0 crate and its `docs/upgrade.md` / `CHANGELOG.md`.
+
+### Added (0.5.0)
+
+- `ai-sdk.md` — the AI SDK behind the `ai` feature: `ai::prompt`/`ai::agent`, named
+  `#[ai::agent]` agents with instructions/tools/structured output, `#[ai::tool]` functions,
+  dynamic and provider tools, sub-agent tools, approvals and resuming, streaming
+  (`stream()`, Vercel, AG-UI), images, audio, transcriptions, embeddings and embedding cache,
+  `ai::classify` (decide/choose/rate/multi-question, `ai::Choice`/`ai::Classify` derives),
+  provider failover and runtime keys, fakes and assertions, pruning, events and tracing.
+- `localization.md` — `lang::get!`/`lang::choice!`, `lang/` JSON files, `APP_LOCALE` /
+  `APP_FALLBACK_LOCALE`, `request.preferred_locale()` middleware, `lang:publish`, validation
+  messages and field labels, mail/notification recipient locales (`.locale("es")`,
+  `Address::with_locale`, `preferred_locale()`), queued job locale, package translations.
+- `getting-started.md` — v0.5.0 breaking changes by release (dispatch `Option<JobId>`,
+  `retry_on_lost_connection` removal, `App` locale fields, IPv6 `/64` limits, `Auth::validate`
+  without a session, `update!` explicit `updated_at`); `ai` row in the feature table.
+- `queues-workflows.md` — dispatch return types; `models-db.md` — automatic lost-connection
+  retry and its duplicate-write caveat, string embeddings in `db::vector`/`similar_to`,
+  `updated_at` behaviour; `auth-sessions.md` — login throttling per `/64`, `LoggedIn.remember`
+  meaning, `Auth::validate` on stateless routes; `routing-http.md` — `request.ip_network()` and
+  `/64` guest limits; `mail-notifications.md` — recipient `.locale(..)`, translated subjects,
+  `preferred_locale()`; `validation.md` — translated messages and labels; `views-frontend.md` —
+  `__()` / `trans_choice`; `packages.md` — `app.translations(laravel::embed!("lang"))`;
+  `storage-cache-search.md` — automatic embeddings when `ai` is enabled.
+
 ## [0.3.0] — 2026-12-19
 
 Retargeted the skill from laravel-rust 0.3.0 to laravel-rust **0.4.0** (released 2026-12-16),

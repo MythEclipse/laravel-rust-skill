@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Mail, notifications, Slack, and SMS
 
@@ -44,7 +44,7 @@ Options in `#[mail(..)]`:
 
 | Option | Effect |
 |---|---|
-| `subject = ".."` | Subject; `{field}` placeholders interpolate struct fields. Omitted, the struct name becomes words (`"Order Shipped"`) |
+| `subject = ".."` | Subject; `{field}` placeholders interpolate struct fields. Omitted, the struct name becomes words (`"Order Shipped"`). Translated automatically when a `lang/` file has the exact string (0.5.0); when the subject depends on a condition or plural, name a method instead: `#[mail(subject = Self::subject)]` |
 | `view = ".."` | Overrides the default HTML template path |
 | `text = ".."` | A dedicated plain-text view, instead of the generated one. Alone, it sends a plain-text-only email |
 | `to`, `cc`, `bcc`, `reply_to` | Set recipients on the field; the field stays available in the template |
@@ -278,6 +278,14 @@ impl SendDeliveryUpdate {
 
 `send_background` inside a database transaction waits for the commit before delivering, and reports
 delivery errors automatically.
+
+**Recipient language (0.5.0).** Mail is translated into the language of the request that sends
+it; chain `.locale("es")` before `queue`/`send` to switch into the recipient's language while the
+mailable is evaluated (the locale is preserved when queued). Translate inside `Mailable::build`
+or the template — not in the handler — and put `lang::get!`/`lang::choice!` there. Attach a stored
+preference once with `Address::new(&user.email).with_locale(&user.locale)`; `#[mail(subject = "..")]`
+subjects are translated automatically, and a subject method (`#[mail(subject = Self::subject)]`)
+runs in the email's language. See `references/localization.md`.
 
 ### Attachments
 
@@ -596,6 +604,12 @@ jobs and a failed text message retries only that text message. Without `on_conne
 email jobs use `MAIL_QUEUE_CONNECTION`/`MAIL_QUEUE`, SMS jobs use `SMS_QUEUE_CONNECTION`/`SMS_QUEUE`,
 and Slack and package-channel jobs use the default connection and queue. Queueing inside a database
 transaction defers dispatch until commit, and a rollback discards the notifications.
+
+Since 0.5.0 `notification::to(&user).locale("es").queue(..)` sends in the recipient's language
+(preserved when queued), and each recipient of a multi-recipient send gets their own preferred
+language — from the `Address` returned by `mail_address` for email, or a `preferred_locale()`
+method on the channel's recipient trait (e.g. `ReceivesSms`) for other channels. Translate inside
+`to_mail`/`to_sms`, not the handler. See `references/localization.md`.
 
 ### Notifiables
 

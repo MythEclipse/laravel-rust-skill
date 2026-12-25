@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.4.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-19 — re-verify before relying on signatures if the project pins a different 0.4.x.
+> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
 
 # Views, Inertia, templates, and head metadata
 
@@ -716,6 +716,8 @@ missing omit it. `class` accepts lists and conditional maps. Attributes also off
 | `{{ error("title") }}` | First validation error for a field (falsy when none) |
 | `{{ old("title", "") }}` | Previous input; never returns password fields |
 | `{{ session("status") }}` | Session value, or `none` |
+| `{{ __("Welcome back, :name!", name=user.name) }}` | Translated text from `lang/<locale>.json` (0.5.0); escaped like any value. See `references/localization.md` |
+| `{{ trans_choice(count, ":count comment", ":count comments") }}` | Pluralized translation (0.5.0) |
 
 `route` fills `{placeholders}` positionally, from a map or model's `id` (or the named column for
 `{post:slug}`), or by keyword arguments, which append to the query string when no placeholder matches:
