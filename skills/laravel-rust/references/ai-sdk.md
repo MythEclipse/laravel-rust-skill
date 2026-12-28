@@ -23,6 +23,7 @@ images, audio, transcriptions, embeddings (also vector queries), and classificat
 - ❌ Calling a vector query with a string on a build without the `ai` feature. ✅ Without `ai`, pass an embedding vector (`Vec<f32>`, `&[f32]`, `db::Vector`, `ai::Embedding`) to `db::vector` / `similar_to`.
 - ❌ `provider = "anthropic"` for embeddings. ✅ Anthropic has no embeddings endpoint — set `AI_EMBEDDINGS_PROVIDER` (`laravel-cloud`, `openai`, `gemini`, `ollama`, ...).
 - ❌ Expecting the Laravel Cloud gateway to run provider tools. ✅ `laravel-cloud` refuses `web_search()`/`web_fetch()`/`code_execution()`/`file_search()` before sending.
+- ❌ Using `max_steps(1)` for a one-step tool-calling turn. ✅ Use `max_steps(2)` with `.stop_when(Stop::after_steps(1))` — see "Migrating a manual tool loop" below.
 
 ## Configuration
 
@@ -478,6 +479,59 @@ provider tools.
 forces a tool on the first step (then reverts to automatic). `repair_unknown_tools(true)` turns a
 hallucinated tool name into a recoverable error listing available tools; `.repair_tool_call(|failed| async move { Ok(Some(fixed)) })`
 maps aliases or fixes JSON.
+
+### Migrating a manual tool loop
+
+When replacing a hand-rolled OpenAI-compatible tool loop with the SDK while keeping an outer
+retry/fallback/trace loop, drive one model step per outer iteration and let the SDK own the
+provider request, tool definitions, tool dispatch and message history:
+
+```rust
+use laravel::ai::{Agent, Stop, Tool, ToolChoice, Tools};
+use laravel::config::ai::OpenAiCompatible;
+
+#[ai::agent(max_steps = 2, tool_choice = laravel::ai::ToolChoice::Auto)]
+impl Agent for CodingAgent {
+    fn instructions(&self) -> String { .. }
+    fn tools(&self) -> Tools<Self> {
+        Tool::dynamic("terminal", description, parameters, |ctx, args| async move { .. })
+    }
+}
+
+let response = CodingAgent { .. }
+    .with_messages(messages.to_vec())
+    .provider(OpenAiCompatible::new(&base_url).api_key(&api_key))
+    .model(&model)
+    .max_steps(2)
+    .stop_when(Stop::after_steps(1))
+    .tool_choice(ToolChoice::Auto)
+    .tool_call_concurrency(1)
+    .repair_unknown_tools(true)
+    .timeout(remaining)
+    .await?;
+messages = response.messages;
+```
+
+- **`max_steps(1)` skips every tool call.** On the last allowed step the runner sets
+  `is_final_step`, returns `"The agent reached its maximum number of steps without running this tool call."`
+  for each call, and never invokes the tool handler. `max_steps(2)` plus
+  `.stop_when(Stop::after_steps(1))` executes the tools on step 0 and stops before a second
+  provider request.
+- `laravel::ai::Tool` is the dynamic-tool constructor; `ai::tools` is the module of built-in
+  provider tools, not the `Tool` struct's path.
+- `PendingPrompt` implements `IntoFuture`, so awaiting it yields `Result<Response>` directly.
+  To bound it with `tokio::time::timeout`, pass `async { prompt.await }`.
+- With `repair_unknown_tools(true)`, a hallucinated name becomes a failed tool result whose text is
+  `"Tool '<name>' does not exist. Available tools: ..."`. Normalize it in `response.messages`
+  when callers or prompts depend on a narrower error contract.
+- Classify SDK errors by downcasting to `ProviderError` (`status`, `message`, `failoverable`),
+  `RateLimited`, `Overloaded`, and `InsufficientCredits`; treat auth failures as permanent and
+  failoverable/rate-limited/overloaded errors as transient.
+- AI SDK calls require a booted application context: use `#[laravel::test]` in tests and run from the serve/worker process, not a bare `#[tokio::test]`.
+- `PendingPrompt::model` takes `impl Into<Model>`: pass `&str` (`.as_str()`), not `&String`. Calling `.prompt()` on an `#[ai::agent]` impl requires `use laravel::ai::Agent;` in scope.
+- `response.usage.input_tokens` defaults to `0` when the provider omits usage; map `0` back to `None` when populating an `Option<i32>` token column so absent usage is not recorded as zero.
+- Generate any external tool-definition JSON from the same `ai::tools![...]` value as `Agent::tools()`; a second hand-written catalog drifts from the `#[ai::tool]` parameters and doc comments.
+- Keep `is_configured()` / API-key guards on the outer app entry point, not on the path under test: with `ai::fake()` scripted, calling the agent directly (`MyAgent::new(deps).prompt(..)`) exercises the SDK wiring even when CI has no `.env` API key. Verify with `env -u AI_LLM_API_KEY cargo test` before pushing.
 
 ## Controlling the step loop
 
