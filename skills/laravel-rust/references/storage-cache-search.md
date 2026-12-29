@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Files, cache, Redis, search, feature flags, HTTP client
 
@@ -68,6 +68,19 @@ same name) and need no `s3` feature; private buckets are reachable only through 
 valid up to seven days, and `LaravelCloudDisk::new(bucket, endpoint, key, secret).public_url(..)`
 connects from outside Cloud.
 
+Since 0.6.0 an `S3Disk` also takes `server_side_encryption("aws:kms")`, `kms_key_id("alias/uploads")`,
+`bucket_key_enabled()`, and `storage_class("STANDARD_IA")`. The disk applies them to writes, copies,
+and temporary upload URLs (as `upload.headers`, so S3 rejects an upload that leaves them out), which
+fixes a bucket policy that rejects unencrypted uploads with `AccessDenied`. Pass `AES256` and leave
+out the KMS options for S3-managed keys; `bucket_key_enabled` turns on an S3 Bucket Key to cut KMS
+calls. A struct literal for `S3Disk` needs those four fields too (or fill them from
+`..S3Disk::from_env(env)`). For requests a disk has no method for,
+`storage::disk("uploads")?.s3_bucket().await?` returns the disk's AWS SDK client with its `bucket`
+and a `key(path)` that includes the disk's prefix — import SDK types from
+`laravel::storage::aws_sdk_s3`. That client sends exactly the request you build (without the disk's
+encryption and storage class), and `s3_bucket` errors on disks that aren't on S3, including fake
+disks in tests.
+
 **Read-through disks** keep an app online during a migration:
 `ReadThroughDisk::new("s3", "local")` writes only to the primary and falls back to the secondary
 on a miss, copying the file up so later reads hit the primary. A failed promotion still returns
@@ -82,7 +95,7 @@ Deleting removes the file from both disks so stale copies can't resurface.
 | `storage::read_stream(path)` | Stream chunks (`file.stream.try_next()`) |
 | `storage::write_stream(path, chunks)` | Stream a source into storage |
 | `storage::exists(path)`, `missing`, `size`, `last_modified`, `mime_type`, `metadata` | Metadata |
-| `storage::delete(path)`, `copy(from, to)`, `move_to(from, to)`, `make_directory`, `delete_directory` | Mutations |
+| `storage::delete(path)`, `delete_many(paths)`, `copy(from, to)`, `move_to(from, to)`, `make_directory`, `delete_directory` | Mutations (`delete_many` deletes up to 1,000 files per request on S3 and Cloud and returns `storage::DeleteFailed` for the rest) |
 | `disk.copy_to_disk(&other, path)`, `move_to_disk`, `copy_to_disk_as`, `move_to_disk_as` | Across disks, on disk handles |
 | `storage::files(dir)`, `all_files(dir)`, `directories(dir)`, `all_directories(dir)` | Listing streams (`try_collect`) |
 | `storage::download(path)?.name("..")`, `response(path)` | Download / inline (`FileResponse`) |
@@ -104,7 +117,9 @@ disks return a path inside their temp dir), and neither file nor parent need exi
 directory first if a program writes there. `mime_type` is inferred from the filename or reported by the backend —
 never use it for security validation. `move_to_disk*` copies first and deletes the original only
 if the copy succeeds. `make_directory` creates missing parents and tolerates an existing
-directory; `delete_directory` removes the whole tree.
+directory; `delete_directory` removes the whole tree. `delete_many(paths)` (0.6.0) deletes what it
+can and returns a `storage::DeleteFailed` error whose `failures()` lists each remaining path with
+its reason — downcast with `error.downcast_ref::<DeleteFailed>()`.
 
 Uploads: `form.avatar.store("avatars").disk("public").await?` saves under a random filename with
 an extension derived from the contents and returns the path; `store_as("avatars", format!("{id}.{ext}"))`
@@ -452,7 +467,10 @@ field or the primary key; compound conditions (`&`, `|`, `!`) and SQL-only condi
 
 Engine-specific: Meilisearch and Typesense match whole words and prefixes with typo tolerance
 (`otw` finds "Taylor Otwell", `onara` doesn't find "Carbonara"). On Typesense the primary key is
-text, so it can only be filtered with `eq`, `ne`, `is_in`, `is_not_in`. Turbopuffer treats the last
+text, so it can only be filtered with `eq`, `ne`, `is_in`, `is_not_in`, and it can't filter by
+`null` — those searches return an error, so index a boolean field (such as `has_author`) and filter
+by it instead. Meilisearch supports `is_null`/`is_not_null`, but returns an error when a range or a
+list is compared with `null`. Turbopuffer treats the last
 term as a prefix and fails `order_by`/`latest`/`oldest` when terms are present. `options(json!({..}))`
 merges engine settings into the request (`database` fails on `options` or `raw`); an option with
 the same name as one Laravel sends replaces it, which is how you express `OR` across fields — and

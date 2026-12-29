@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Validation
 
@@ -19,7 +19,8 @@ Official guide: `validation`.
 - ❌ Sending `Decimal` through `untagged` enums or `flatten` fields. ✅ Serde buffering may pass numbers through floating point first — send decimals there as quoted strings.
 - ❌ `mimes("csv")` for a CSV upload. ✅ `mimes` inspects file contents and CSV has no signature, so it rejects every CSV; use `extensions("csv")`.
 - ❌ `max(..)` for upload size. ✅ `max_kilobytes(2048)` — `max` is not a size rule.
-- ❌ `after(..)`/`today_or_after` on a `date_format` string. ✅ Comparison rules understand only the standard formats; parse the value in the handler and compare there.
+- ❌ Parsing a non-standard date by hand so you can compare it. ✅ Since 0.6.0 the comparison rules (`after`, `today_or_after`, and the rest) read a field in its own `date_format`; give both fields the same `date_format` and compare with `after(starts_on)`.
+- ❌ `#[validate(distinct)]` on a single-value field. ✅ Since 0.6.0 that is a compile error; put `distinct` on the list, and to compare one field across items name it: `distinct(email)` on `invitees: Vec<Invitee>`.
 - ❌ Declaring password fields as `String`. ✅ `laravel::hash::Password` keeps the plain text out of logs and old input.
 
 ## Quickstart
@@ -125,6 +126,10 @@ Pass the allowed variants to `one_of` (you may also pass variants to `not_one_of
 `contains`, `doesnt_contain`, and conditional rules); Laravel compares variants by their Serde
 names, so `visibility=published` decodes to `Visibility::Published`. A `Newtype` wrapper accepts
 and validates the same input as the type it wraps.
+
+Since 0.6.0 `one_of` and `not_one_of` also accept a path to a constant list instead of an array
+literal: `#[validate(one_of(KINDS))]` with `const KINDS: [DocumentKind; 2] = [..]`, or
+`#[validate(not_one_of(Self::RESERVED_NAMES))]` with `const RESERVED_NAMES: &[&str] = &["admin", "root"]`.
 
 `#[transform(lowercase)]` / `#[transform(uppercase)]` normalize casing **before** validation,
 the dynamic `rules` hook, and storage — use it on emails so `unique` behaves the same on
@@ -541,8 +546,21 @@ clock times as written. `<input type="datetime-local">` has no offset, so valida
 `date_format("%Y-%m-%dT%H:%M")` and pick the zone in your handler. `date_format` takes a
 strftime format and rejects a real date written differently (`%d/%m/%Y` rejects `1/02/2024`);
 since the text isn't standard, declare the field `String` and parse it afterwards
-(`Date::strptime("%d/%m/%Y", &form.birthday)?`). The comparison rules understand only the
-standard formats. `timezone` takes an IANA name on a `String` field, which you pass to
+(`Date::strptime("%d/%m/%Y", &form.birthday)?`). Since 0.6.0 the date comparison rules (`after`,
+`today_or_after`, and the rest) read a field in its own `date_format`, so you may compare dates
+that arrive in another format too:
+
+```rust
+#[laravel::input]
+pub struct StoreBooking {
+    #[validate(required, date_format("%d/%m/%Y"))]
+    starts_on: String,
+    #[validate(required, date_format("%d/%m/%Y"), after(starts_on))]
+    ends_on: String,
+}
+```
+
+`timezone` takes an IANA name on a `String` field, which you pass to
 `laravel::now().in_tz(..)`.
 
 ### Formats
@@ -766,6 +784,7 @@ dot notation with the item's position: `items.2.quantity`, `tags.3`. Forms submi
 | `min_items(1)` | Has at least 1 item |
 | `max_items(10)` | Has at most 10 items |
 | `distinct` | Has no duplicate items |
+| `distinct(email)` | Has no two items with the same `email` |
 | `contains(["editor", "reviewer"])` | Includes every one of the listed values |
 | `doesnt_contain(["admin", "owner"])` | Includes none of the listed values |
 | `list` | Has keys `0`, `1`, `2`, and so on, in order |
@@ -775,6 +794,33 @@ dot notation with the item's position: `items.2.quantity`, `tags.3`. Forms submi
 while on numeric or boolean collections they compare decoded values so `"1"` and `1` match.
 When a list exceeds `max_items`, Laravel skips `exists` and `unique` checks for all its items
 (even when the limit is added with a dotted field name or Precognition selects only some items).
+
+Sometimes only one field of each item must be different. For example, when a form invites several
+people to a team, two invitees may share a name, but each needs their own email address. `distinct`
+on its own compares whole items, so it wouldn't catch two invitees who share an address but have
+different names. Name the field inside `distinct` to compare only that field:
+
+```rust
+#[laravel::input]
+pub struct StoreInvites {
+    #[validate(required, max_items(50), distinct(email))]
+    invitees: Vec<Invitee>,
+}
+
+#[laravel::input]
+pub struct Invitee {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, email)]
+    email: String,
+}
+```
+
+If the first and third invitees have the same address, Laravel adds an error to both
+`invitees.0.email` and `invitees.2.email`, so your page can mark each one. `distinct(email)` skips
+items that leave the field blank. To check a second field on its own, add another rule, as in
+`distinct(email), distinct(phone)`. On a single-value field, `#[validate(distinct)]` is a compile
+error since 0.6.0 — `distinct` needs a list.
 
 ## Custom messages and labels
 

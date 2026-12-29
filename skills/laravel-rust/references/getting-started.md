@@ -1,9 +1,12 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Getting started
 
 Official guides: `installation`, `upgrading`, `development`, `configuration`, `structure`,
-`lifecycle`, `prelude`, `deployment`.
+`lifecycle`, `prelude`, `deployment`. The crate ships 72 guides in 12 sections
+(`docs/documentation.md` is the index); 0.6.0 added `two-factor-authentication` and
+`api-authentication` under Security — personal access tokens, token scopes, and SPA session auth
+(`references/auth-sessions.md`).
 
 ## Patterns ✅ / Anti-Patterns ❌
 
@@ -157,8 +160,9 @@ proxy, assigns a request ID and a context, then global middleware run (host reje
 string trimming) **before routing**, so method spoofing works. The router then matches the route;
 an unmatched URI is served from `public/`, then the fallback route, then `404`. The matched route
 runs its group's middleware (`web`: decrypt cookies, start the session, check CSRF, plus
-`HandleInertiaRequests`; `api`: none by default), then its own middleware, then the handler. The
-response travels back out through the middleware in reverse order. A handler error or panic is
+`HandleInertiaRequests`; `api`: stateless by default — call `middleware.stateful_api()` to let a
+first-party SPA's session cookie authenticate its API requests), then its own middleware, then the
+handler. The response travels back out through the middleware in reverse order. A handler error or panic is
 rendered into a response first, so middleware see an ordinary `404`/`500`.
 
 ### Where startup code goes
@@ -182,7 +186,8 @@ are for packages you publish and share.
 | `database/migrations/`, `database/seeders/` | Migrations and seeders |
 | `resources/js/{app.tsx,pages/}` | Inertia entry and page components |
 | `resources/views/app.html` | Root view |
-| `resources/css/app.css`, `resources/images/` | Styles and images |
+| `resources/css/app.css` | Styles |
+| `lang/` | Translations; not in a fresh app — create it when you add a language |
 | `public/`, `storage/`, `bootstrap/ssr/` | Served files, writable storage, SSR bundle |
 | `tests/` | Integration tests |
 
@@ -405,6 +410,60 @@ prompt.
 
 ### Breaking changes by release
 
+**v0.7.0** — from `docs/upgrade.md`:
+
+- `config::app::App` gained `asset_url: Option<String>` — add `asset_url: None` or
+  `..App::from_env(env)` to exhaustive struct literals. Search `App {` in `src/config/` and `tests/`.
+- Behavioural: `ASSET_URL` is now honoured at runtime for built Vite assets — upload `public/build`
+  to the CDN or remove the variable before deploying. AI conversations keep a reference to files
+  attached from a storage disk or local path and re-read them on later turns (keep them for the
+  conversation's lifetime; uploads are still saved with the message). OpenAI-compatible providers
+  now receive PDFs, audio, and other files — a non-image can't be attached by URL, so
+  `Attachment::from_url` returns an error for one (attach its contents instead). `web_search()`
+  domain filters are honoured by OpenAI and xAI; Gemini fails when a domain filter is present.
+  Typesense errors on `null` filters (index a boolean such as `has_author`); Meilisearch still
+  supports `is_null`/`is_not_null` but errors comparing a range or list with `null`.
+  `workflow:recover` waits until a run is 15 minutes overdue before requeueing. `SQS_REGION`
+  overrides `AWS_DEFAULT_REGION` for the `sqs` connection.
+- New applications ship updated `.agents/skills/` (the authentication skill covers two-factor
+  authentication, personal access tokens, and password confirmation); upgrading the framework
+  doesn't change the skills in your repository, so ask your coding agent to update them.
+
+**v0.6.0** — from `docs/upgrade.md`:
+
+- New English plural/singular rules change some default table names and resource route parameters
+  (code still compiles — check before deploying): `Feedback` → `feedback`, `Medium` → `media`,
+  `Schema` → `schemas`, `CameraLens` → `camera_lenses`, `Travel` → `travel`, `Energy` → `energies`;
+  parameters `caches` → `{cache}`, `media` → `{medium}`, `data` → `{data}`, `lenses` → `{lens}`.
+  Keep a table with `#[model(table = "feedbacks")]`; `constrained` follows the same rules — use
+  `table.foreign_id("feedback_id").references("feedbacks")`; `plural`/`singular` return the new
+  spellings. Search `#[model]` structs without `table`, `.constrained()`, `resource!`,
+  `.plural()`, `.singular()`.
+- `isolation_lock_expires_at` is now `isolated_for` (the old name is ignored, so the lock expires
+  after the default hour).
+- `RelationCount` is now `RelationAggregate<u64>` (`User::posts.count()`/`count_where`); calls such
+  as `.count().ge(3)` don't change — only named types in signatures.
+- Config structs gained fields (use `..T::from_env(env)` in exhaustive literals): `S3Disk`
+  (`server_side_encryption`, `kms_key_id`, `bucket_key_enabled`, `storage_class`), `Mail` (`tries`,
+  `backoff`), `Anthropic` (`headers`), `Cloud` (`error_monitoring`, `command_uuid`).
+- AI SDK types gained fields: `Step`/`StepResponse` `raw_usage` (`serde_json::Value::Null`),
+  `ProviderError` `usage` (`None`), `Event::StreamStart` `conversation_id` (`None`; `..` in a match
+  pattern also works).
+- `#[derive(Authenticatable)]` now adds a `token_can` method (rename a clashing method) and treats
+  a field named `two_factor` as two-factor credentials (rename a field used for something else and
+  keep its column with `#[column("two_factor")]`).
+- `#[validate(distinct)]` on a single-value field is now a compile error — put it on the list and
+  name the field: `#[validate(distinct(email))]` on `invitees: Vec<Invitee>`.
+- Behavioural: `attempt`/`validate` allow five attempts per minute per login and client network
+  without calling `throttle` (delete your own `rate_limit::attempt` code; JSON clients get `429`
+  instead of `422` when throttled). PostgreSQL `table.ip_address(..)` creates `inet` — use
+  `std::net::IpAddr` fields (a `String` fails on a fresh database such as the test one) or
+  `table.string("ip_address").length(45)`. MySQL/MariaDB `upsert` now fails with a unique violation
+  when a row conflicts on a unique index other than the named columns. `zh_TW`/`zh_HK` no longer
+  read `lang/zh.json` — add `lang/zh_Hant.json`.
+- New guides: `api-authentication` (personal access tokens, scopes, SPA session auth) and
+  `two-factor-authentication`.
+
 **v0.5.0** — from `docs/upgrade.md`:
 
 - Dispatching a job now returns an `Option` (0.5.0): `queue::dispatch(job).await?` → `Option<JobId>`,
@@ -511,6 +570,7 @@ Put these next to the binary on the server, and start it from the application di
 |---|---|
 | `public/` | The assets `npm run build` writes to `public/build/` |
 | `resources/views/` | Your views and the root view every page renders in |
+| `lang/` | Your translations, if the application is translated |
 | `storage/` | Files the application writes — uploads, log files |
 | `bootstrap/ssr/` | The SSR bundle, if you use server-side rendering |
 
@@ -583,7 +643,9 @@ On Laravel Cloud, the application listens on the address and port Cloud gives it
 `SERVER_HOST`/`SERVER_PORT` — and each environment gets its own `APP_KEY`. Add
 `cargo build --release` and `npm ci && npm run build` to the build commands, and
 `example-app migrate --force` to the deploy commands; Cloud runs deploy commands once per deploy
-however many instances there are. Enable `sqs` and set `QUEUE_CONNECTION=cloud` for managed
+however many instances there are. Replace `example-app` with the `name` in your `Cargo.toml` — Cloud
+copies the binary to `/var/www/bin` and adds it to `PATH`, so `example-app migrate:status` runs from
+the environment's **Commands** tab. Enable `sqs` and set `QUEUE_CONNECTION=cloud` for managed
 queues, use Cloud's managed Reverb instead of `reverb:start`, and turn on the **Scheduler** toggle
 instead of a cron entry. With several instances, mark once-only tasks `on_one_runner` and point
 `CACHE_STORE` at a shared store such as `database`.

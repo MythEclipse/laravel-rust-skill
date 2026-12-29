@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Views, Inertia, templates, and head metadata
 
@@ -23,6 +23,7 @@ Official guides: `inertia`, `views`, `templates`, `head`.
 - ❌ Shipping only the binary. ✅ `resources/views` is read at runtime; deploy it beside the binary under the base path.
 - ❌ Asserting shared data with `assert_view_*`. ✅ Those inspect only the data passed directly to `view(...)`; use `assert_see` for rendered HTML.
 - ❌ Setting the title in both places and expecting the server one to win. ✅ `head::merge` server-side; Inertia's `<Head>` is for tags the server doesn't render.
+- ❌ Leaving `ASSET_URL` set without the build on the CDN. ✅ Since 0.7.0 pages load Vite assets from it — upload `public/build` or unset it.
 
 ## Inertia
 
@@ -706,7 +707,7 @@ missing omit it. `class` accepts lists and conditional maps. Attributes also off
 
 | Helper | Does |
 |---|---|
-| `{{ vite("resources/js/app.tsx") }}` | Asset tags; list every entry in `input` in `vite.config.ts` |
+| `{{ vite("resources/js/app.tsx") }}` | Asset tags; list every entry in `input` in `vite.config.ts`; served from `ASSET_URL` when set (0.7.0) |
 | `{{ vite_react_refresh() }}` | React Fast Refresh; place it before `vite(...)` |
 | `{{ route("posts::show", post) }}` | URL for a handler path as printed by `route:list` |
 | `{{ url("/about") }}` | Absolute URL for a path |
@@ -785,6 +786,20 @@ at `laravel::view::minijinja`, and `minijinja-contrib` adds filters like `trunca
 
 Built-in functions: `range(stop)` / `range(start, stop, step)`, `dict(..)`, `namespace(..)`, and
 `debug()`, which prints every variable in scope.
+
+### Serving assets from a CDN
+
+Since 0.7.0 `ASSET_URL` is honored at runtime: pages load their built Vite assets from that URL.
+Set it both where you run `npm run build` and where the application runs, upload `public/build` to
+the CDN as `/build`, and keep the manifest on your server too:
+
+```ini
+ASSET_URL=https://cdn.example.com
+```
+
+Pages then load each file from the CDN (`https://cdn.example.com/build/assets/app-4f2a.js`), and
+the CDN must allow cross-origin requests from your application. Before deploying, upload
+`public/build` or remove `ASSET_URL` — earlier versions ignored it at runtime.
 
 ### CSP nonces
 

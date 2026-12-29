@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Testing
 
@@ -653,6 +653,7 @@ dropped. (`feature::fake` pins a value for the rest of the test instead.)
 | `feature::fake(flag, value)` | Pins a flag across all scopes | — (`feature::fake_using(flag, \|scope\| ..)` for per-scope values) |
 | `broadcast::fake()` | Broadcasts in memory (listeners still run) | `assert_broadcasted`, `assert_broadcasted_where`, `assert_broadcasted_times`, `assert_not_broadcasted`, `assert_nothing_broadcasted`, `broadcast_named(name)` |
 | `sms::fake()` | Text messages | `assert_sent_where`, `assert_queued_where`, `assert_sent_times`, `assert_queued_times`, `assert_nothing_sent`, `sent()`, `queued()` |
+| `task::fake_sleep()` | Durations passed to `task::sleep`; each sleep returns at once | `slept()` |
 
 ```rust
 let mail = mail::fake();

@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Queues, workflows, tasks, events, broadcasting, and WebSockets
 
@@ -72,7 +72,9 @@ queued work entirely, set `QUEUE_CONNECTION=discard`. `queue::tables!()` in
 `create_jobs_table` creates `jobs`, `failed_jobs`, `job_batches`, and `job_batch_jobs`; set
 `queue.failed = FailedJobs::Discard` to stop recording failures.
 
-SQS notes: any queue name ending in `.fifo` is a FIFO queue; `SQS_SUFFIX` is inserted before
+SQS notes: `SQS_REGION` sets the queue region and takes precedence over `AWS_DEFAULT_REGION`
+(then the region the AWS SDK finds, e.g. `AWS_REGION`) since 0.7.0. Any queue name ending in `.fifo`
+is a FIFO queue; `SQS_SUFFIX` is inserted before
 `.fifo`. Use `.on_group(..)` to assign a message group (unassigned jobs share one) and
 `.deduplication_id(..)` to collapse duplicates inside SQS's five-minute window — Laravel
 otherwise generates a unique ID per dispatch. FIFO queues support neither per-message delays nor
@@ -311,6 +313,12 @@ original connection and queue with a fresh attempt count; `queue:forget <id>` de
 `queue:flush` clears the table and `--hours=48` only older ones; `queue:clear redis --queue=emails`
 deletes pending jobs from a queue and asks for confirmation in production (`--force` skips it).
 On Laravel Cloud managed queues, failures live in the dashboard instead of `failed_jobs`.
+
+`queue::retry(id)` retries one failed job from application code (since 0.6.0): it returns `false`
+when no failed job has that ID (e.g. a teammate already retried it), and returns an error leaving
+the job in place when another dispatch holds a unique job's lock or the job belongs to a cancelled
+batch. The `failed_jobs.job_id` column holds the ID to pass; build lists from that table with the
+query builder.
 
 ### Events
 
@@ -602,14 +610,16 @@ steps' results, returning `false` if the run doesn't exist, hasn't failed, or wa
 | `workflow:show {id}` | Input, status, attributes, output or error, and each step's attempts, timing, errors |
 | `workflow:retry {id}` | Resumes a failed run from the failing step, keeping earlier steps and resetting its retries |
 | `workflow:cancel {id}` | Cancels active runs; `--reason="..."` records why |
-| `workflow:recover` | Requeues runs whose sleep, timeout, retry, or resume is due without a wake-up job |
+| `workflow:recover` | Requeues runs whose start, sleep, timeout, or retry was due at least 15 minutes ago, and resumed runs that haven't continued |
 | `workflow:prune` | Removes runs finished over 24 hours ago; `--hours=72` |
 
 `--json` on `workflow:list` or `workflow:show` gives single-line JSON. Without IDs,
 `workflow:cancel` targets unfinished runs matching `--status`, `--name`, and `--attribute`, capped
 at `--limit` (default 50), and prompts unless `--force`. Schedule `workflow:recover` every five
 minutes and `workflow:prune` daily: a crash between persisting a run and enqueuing its wake-up,
-or a cleared queue, strands a run.
+or a cleared queue, strands a run. Since 0.7.0 `workflow:recover` waits until a run is 15 minutes
+overdue before requeueing it, so it doesn't repeat jobs still in a busy queue — run it by hand
+after clearing a queue, then again after 15 minutes.
 
 ### Events and tracing
 
@@ -670,6 +680,7 @@ code stalls them all.
 | `task::background(fut)` | Background work the server waits for on shutdown |
 | `task::spawn(fut)` | Detached task carrying app context; dropping the handle doesn't cancel it |
 | `task::spawn_blocking(f)` | CPU-bound or blocking work |
+| `task::fake_sleep()` | Tests only: `sleep` returns at once and records durations; `.and_travel()` also moves the clock (0.6.0) |
 
 `task::map` stops starting items and cancels in-flight ones on the first error. `task::background`
 takes a future returning `laravel::Result<()>`, reports errors and panics, and only returns an
@@ -680,6 +691,10 @@ data (`async move`), surfaces a panic when awaited, and does not auto-report err
 `task::sleep(500.milliseconds()).await` pauses without blocking the thread, so other requests keep
 running. `task::timeout` cancels the operation and yields `task::TimedOut`; match on the outer
 `Result` to fall back cleanly (for example to a cached value) instead of failing the request.
+Since 0.6.0 `task::fake_sleep()` (bound to a variable — dropping it restores real pauses) makes
+every `task::sleep` return at once and records the durations in `sleeps.slept()`; chain
+`and_travel()` to also move the clock forward by each sleep (the clock then stands still between
+sleeps until `app.travel_back()`).
 
 Use these instead of `tokio::spawn`: they propagate the context and tracing span, so `resolve`,
 `config`, the HTTP client, and logging keep working.

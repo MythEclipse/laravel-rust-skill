@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # AI SDK
 
@@ -11,7 +11,7 @@ images, audio, transcriptions, embeddings (also vector queries), and classificat
 
 ## Patterns ✅ / Anti-Patterns ❌
 
-- ❌ Forgetting the feature. ✅ `laravel-rust = { version = "0.5", features = ["ai"] }`; without it none of `laravel::ai` exists.
+- ❌ Forgetting the feature. ✅ `laravel-rust = { version = "0.7", features = ["ai"] }`; without it none of `laravel::ai` exists.
 - ❌ Hard-coding a model ID on an agent that runs behind failover. ✅ Use `Model::Cheapest`, `Model::Balanced`, or `Model::Smartest` so each provider resolves its own tier model.
 - ❌ Building a `TextProvider` yourself when a built-in provider fits. ✅ Configure providers through `.env` (`AI_PROVIDER`, `*_API_KEY`, `*_MODEL`) or `Ai::from_env(env)` in `src/app.rs`.
 - ❌ Registering a tenant's key globally. ✅ Pass a runtime provider (`Anthropic::with_api_key(key)`) per call, or return it from `Agent::options`; Laravel never caches it in the registry.
@@ -24,12 +24,15 @@ images, audio, transcriptions, embeddings (also vector queries), and classificat
 - ❌ `provider = "anthropic"` for embeddings. ✅ Anthropic has no embeddings endpoint — set `AI_EMBEDDINGS_PROVIDER` (`laravel-cloud`, `openai`, `gemini`, `ollama`, ...).
 - ❌ Expecting the Laravel Cloud gateway to run provider tools. ✅ `laravel-cloud` refuses `web_search()`/`web_fetch()`/`code_execution()`/`file_search()` before sending.
 - ❌ Using `max_steps(1)` for a one-step tool-calling turn. ✅ Use `max_steps(2)` with `.stop_when(Stop::after_steps(1))` — see "Migrating a manual tool loop" below.
+- ❌ Filtering `web_search()` by domain on an agent that runs on Gemini. ✅ Since 0.7.0 OpenAI and xAI follow the domains you allow or block (e.g. `web_search().allow_domains([..])`); Gemini can't filter by domain, so a request that includes a domain filter now fails instead of searching every site — remove the filter from Gemini agents.
+- ❌ Attaching a PDF, audio, or other non-image file with `Attachment::from_url` to an OpenAI-compatible provider. ✅ Since 0.7.0 those providers receive files (not just images), but a non-image can't be attached by URL — `Attachment::from_url` returns an error for one; attach the file's contents (`from_bytes` / `from_storage` / `from_path`) instead.
+- ❌ Deleting files attached from a storage disk or local path once the first reply is sent. ✅ Since 0.7.0 a stored conversation keeps a reference to each such attachment and re-reads the file on later turns — keep the files for as long as the conversation may continue (uploads are still saved with the message).
 
 ## Configuration
 
 ```toml
 [dependencies]
-laravel-rust = { version = "0.5", features = ["ai"] }
+laravel-rust = { version = "0.7", features = ["ai"] }
 ```
 
 Provider selection is by environment variable. Text defaults to `AI_PROVIDER`; each capability
@@ -56,7 +59,7 @@ Built-in providers: `laravel-cloud` (default for text, embeddings, classificatio
 | `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL`, tier models, `GEMINI_EMBEDDING_MODEL` (`gemini-embedding-2`), `GEMINI_CLASSIFICATION_MODEL` (`gemini-decision-2`), media models, `GEMINI_URL` |
 | `eleven` | `ELEVENLABS_API_KEY` | audio/transcription only; `ELEVENLABS_AUDIO_MODEL` (`eleven_multilingual_v2`), `ELEVENLABS_TRANSCRIPTION_MODEL` (`scribe_v2`), `ELEVENLABS_URL` |
 | `xai` | `XAI_API_KEY` | `XAI_MODEL`, tier models, `XAI_IMAGE_MODEL` (`grok-imagine-image-2.0`), `XAI_URL` |
-| `typesafe` | `TYPESAFE_API_KEY` | classification only; `TYPESAFE_CLASSIFICATION_MODEL` (`jev-1.14`), `TYPESAFE_URL` |
+| `typesafe` | `TYPESAFE_API_KEY` | classification only; `TYPESAFE_CLASSIFICATION_MODEL` (`jev-1.14.0`), `TYPESAFE_URL` |
 | `ollama` | — | OpenAI-compatible Chat Completions; `OLLAMA_URL` (default `http://localhost:11434/v1`), `OLLAMA_MODEL`, `OLLAMA_EMBEDDING_MODEL` |
 
 Each provider defines default text models per tier — `Model::Cheapest`, `Model::Balanced` (used
@@ -64,6 +67,49 @@ when no model is set), `Model::Smartest` — e.g. Anthropic `claude-haiku-5-5` /
 `claude-sonnet-5-5` / `claude-fable-5-2`, OpenAI `gpt-6-luna` / `gpt-6.2-sol` / `gpt-6.3-astra`,
 Gemini `gemini-3.5-flash-lite` / `gemini-4-hydrogen` / `gemini-4-carbon`, xAI
 `grok-4.20-non-reasoning` / `grok-4.7` / `grok-4.7`, Ollama `llama3.2` for all three.
+
+Since 0.6.0 `Ai::supports(name, modality)` reports whether a provider (or failover list) handles a
+modality — `Modality::Text`, `Image`, `Audio`, `Transcription`, `Embeddings`, `Classification`
+(e.g. `ai.supports("xai", Modality::Image)`); an unknown provider returns `false`.
+
+### Anthropic beta headers
+
+Anthropic ships some features as beta behind an `anthropic-beta` HTTP header. Add it (or any
+custom header) by customizing the `anthropic` provider in `src/app.rs` (since 0.6.0; the
+`Anthropic` config struct gained `headers`):
+
+```rust
+use laravel::config::ai::{Ai, Anthropic};
+
+.with_config(|config, env| {
+    let mut ai = Ai::from_env(env);
+
+    ai.add_provider(
+        "anthropic",
+        Anthropic::from_env(env)
+            .header("anthropic-beta", "server-side-fallback-2026-07-01"),
+    );
+
+    config.set(ai);
+})
+```
+
+Several beta features go in one header, comma-separated. To send the header on only some prompts,
+register the configuration under its own provider name and select it with `.provider(...)`. If a
+beta feature also wants a body field, pass it under `anthropic` with `provider_options`:
+
+```rust
+use laravel::ai::{self, ProviderOptions};
+use serde_json::json;
+
+let options = ProviderOptions::new()
+    .set("anthropic", "fallbacks", json!("default"));
+
+let response = ai::prompt("What drives the vacancy loss in this deal?")
+    .provider("anthropic")
+    .provider_options(options)
+    .await?;
+```
 
 ### Providers and failover
 
@@ -92,6 +138,7 @@ use laravel::config::ai::{Ai, OpenAiCompatible, ProviderConfig};
 
 A failover provider tries each target in order on transient failures (`429`, `529`, `5xx`,
 connection failure). It never retries `400` and never switches once a stream has sent tokens.
+Since 0.6.0 failover retries only the failed step, so an agent never runs its tools twice.
 With a failover list, pass a tier (`Model::Cheapest`) instead of a model ID.
 
 ### Runtime providers and user keys
@@ -173,6 +220,13 @@ app.ai().extend("internal-gateway", async |_app, _definition| {
 `stream_step` yields `StepEvent` items ending with `StepEvent::Finish(StepResponse)` (text,
 provider, model). A package registers the driver in its service provider's `register`.
 
+Since 0.6.0 three custom-provider types carry a new field: `Step` and `StepResponse` have
+`raw_usage` (the provider's own `usage` JSON, `serde_json::Value::Null` when unset),
+`ProviderError` has `usage` (`Option<Usage>`, `None` when the provider didn't report usage on a
+failed call), and `Event::StreamStart` has `conversation_id` (`Option`, `None` when unset). Struct
+literals or exhaustive matches need the new fields; match `StreamStart { .. }` or end the pattern
+with `..`.
+
 ## Prompts
 
 ```rust
@@ -205,6 +259,10 @@ it. Options on the builder: `.provider(..)`, `.model(..)` (ID or tier), `.temper
 
 Chain `.name("invoice-42.pdf")` / `.content_type("application/pdf")` to override the inferred
 values. Storage and path attachments are read lazily when the prompt runs.
+
+Since 0.7.0 OpenAI-compatible providers receive PDFs, audio, and other files, not just images.
+A non-image file can't be attached by URL, so `Attachment::from_url` returns an error for one —
+attach its contents instead (`from_bytes`, `from_storage`, `from_path`, or `&UploadedFile`).
 
 ## Agents
 
@@ -266,6 +324,22 @@ let summary = &response.output;
 `total_tokens()`, optional `cache_read_input_tokens`, `cache_write_input_tokens`,
 `reasoning_tokens`, and `uncached_input_tokens()`.
 
+Some providers report cost-relevant details that aren't token counts (Anthropic's `speed`, its
+web search count). Each step's `raw_usage` holds the provider's own `usage` object as a
+`serde_json::Value`:
+
+```rust
+for step in &response.steps {
+    let speed = step.raw_usage["speed"].as_str();
+    let searches = step.raw_usage["server_tool_use"]["web_search_requests"].as_u64();
+
+    tracing::info!(step = step.number, speed, searches, "Step finished");
+}
+```
+
+Keys differ between providers; a key the provider didn't send reads as `null`, so `as_str` /
+`as_u64` return `None` for it.
+
 `response.stopped_by`: `StoppedBy::Model` (finished), `MaxSteps`, `StopCondition`,
 `Middleware`, `Approval`, and others.
 
@@ -310,13 +384,31 @@ Default SSE events: `stream_start`, `text_delta`, `tool_call`, `tool_result`, `s
 
 Wire formats for existing frontend libraries: `.stream().vercel()` (Vercel AI SDK protocol,
 `x-vercel-ai-ui-message-stream: v1`, `useChat`-compatible) and `.stream().ag_ui()` (AG-UI, for
-CopilotKit). When a browser disconnects mid-stream, Laravel cancels the upstream provider
-request.
+CopilotKit). Some AG-UI clients (TanStack AI) send their own `threadId`/`runId` and expect them
+back: by default Laravel reports the conversation's ID as `threadId` and generates a new `runId`
+per prompt — pass `.ag_ui().thread_id(..).run_id(..)` to echo the client's IDs instead. When a
+browser disconnects mid-stream, Laravel cancels the upstream provider request.
+
+To record how a streamed response ends (since 0.6.0), attach `on_finish` (receives the final
+`Response<T>`), `on_error` (receives the error when the stream fails, e.g. the provider is
+overloaded partway through), and `on_abort` (the browser disconnected first):
+
+```rust
+use laravel::ai::{self, Stream};
+
+pub async fn chat(message: String) -> Stream {
+    ai::prompt(message)
+        .stream()
+        .on_finish(async |response| record_usage(response.usage).await)
+        .on_error(async |error| record_failure(&error).await)
+        .on_abort(|| tracing::info!("client disconnected mid-stream"))
+}
+```
 
 ### Consuming streams in Rust
 
 `Stream<T>` is a `futures_util::Stream<Item = laravel::Result<Event<T>>>`; iterate events,
-attach `.on_finish(..)` / `.on_abort(..)`, or `.finish().await` for the final `Response<T>`:
+attach `.on_finish(..)` / `.on_error(..)` / `.on_abort(..)`, or `.finish().await` for the final `Response<T>`:
 
 ```rust
 use futures_util::StreamExt;
@@ -334,7 +426,9 @@ while let Some(event) = stream.next().await {
 `Finished(Response<T>)`; text `TextStart`, `TextDelta { id, delta }`, `TextEnd`; reasoning
 `ReasoningStart/Delta/End`; tools `ToolInputStart`, `ToolInputDelta`, `ToolInputError`,
 `ToolCall(ToolCall)`, `ToolResult { result, preliminary }`, `ToolApprovalRequest { pending_approvals }`;
-provider metadata `ProviderTool`, `Citation(Citation)`.
+provider metadata `ProviderTool`, `Citation(Citation)`. Since 0.6.0 `Event::StreamStart` also
+carries `conversation_id` (an `Option`, `None` when unset); match `StreamStart { .. }` or name the
+field.
 
 ### Broadcasting streams
 
@@ -367,6 +461,11 @@ let second = SupportAgent.for_user(user).resume(&id).prompt("What is my name?").
 - Ownership: resuming a conversation owned by someone else aborts `404`.
 - Messages are saved as each step finishes, so a failed run keeps the prompt and completed tool
   calls.
+- Attachments: since 0.7.0 a message with attachments from a storage disk or local path stores a
+  reference to each file and reads it again on later turns — keep those files for as long as the
+  conversation may continue. If a file is gone, Laravel tells the model the attachment is no
+  longer available and continues. Uploaded files are still saved in the database with the message,
+  so for large uploads store the file first and attach it with `Attachment::from_storage`.
 - Load window: the most recent 100 messages by default; `max_conversation_messages` on the
   agent or `.max_conversation_messages(n)` per call (trims a leading orphaned tool result).
 - Prune: `ai::prune_conversations(30.days()).await?` deletes inactive conversations and returns
@@ -384,7 +483,8 @@ updated_at)` and `(updated_at)`) and `agent_conversation_messages` (`id` auto-in
 ## Structured output
 
 Derive `ai::Schema` on a `Serialize + Deserialize` struct and pass it to `output` in
-`#[ai::agent]`:
+`#[ai::agent]`. Laravel generates a JSON Schema from your struct, sends it to the model, and
+parses the reply into your type:
 
 ```rust
 use laravel::ai::Schema;
@@ -473,6 +573,15 @@ builds a schema at runtime (MCP tools, DB-defined webhooks). Provider tools live
 `file_search(store_ids)`; combine with `Tools::new().with(..)`. The Laravel Cloud gateway refuses
 provider tools.
 
+Since 0.7.0 tools can return images and files to the model on every provider, not only text: a
+tool may return `ToolOutput::Content(vec![..])` with `ai::ContentPart::Text { .. }` and
+`ai::ContentPart::Attachment(Attachment::from_storage(..))` parts (also `ToolOutput::content(parts)`).
+
+`web_search()` accepts domain filters — `web_search().allow_domains(["rust-lang.org"])`, and
+`ProviderTool::WebSearch` carries `allowed_domains` / `blocked_domains` fields. Since 0.7.0
+OpenAI and xAI honor allow/block lists; Gemini can't filter by domain, so a request with a domain
+filter now fails — drop the filter from Gemini agents.
+
 ### Tool choice and repair
 
 `.tool_choice(ToolChoice::Required | ToolChoice::tool("lookup_order") | ToolChoice::None)`
@@ -524,7 +633,8 @@ messages = response.messages;
 - With `repair_unknown_tools(true)`, a hallucinated name becomes a failed tool result whose text is
   `"Tool '<name>' does not exist. Available tools: ..."`. Normalize it in `response.messages`
   when callers or prompts depend on a narrower error contract.
-- Classify SDK errors by downcasting to `ProviderError` (`status`, `message`, `failoverable`),
+- Classify SDK errors by downcasting to `ProviderError` (`status`, `message`, `failoverable`,
+  `usage` — since 0.6.0 the provider's reported usage on a failed call, `Option<Usage>`),
   `RateLimited`, `Overloaded`, and `InsufficientCredits`; treat auth failures as permanent and
   failoverable/rate-limited/overloaded errors as transient.
 - AI SDK calls require a booted application context: use `#[laravel::test]` in tests and run from the serve/worker process, not a bare `#[tokio::test]`.
@@ -573,7 +683,9 @@ Attach via `#[ai::agent(middleware = [..])]`, `Agent::middleware`, or `.middlewa
 `#[ai::tool(approve)]` always pauses; `#[ai::tool(approve = predicate)]` pauses only when the
 predicate (shared refs `&u64`, `&String`) returns `Some(Approval::required(reason))` (`None` runs
 immediately). Per agent override with `send_notification::tool().without_approval()` /
-`.require_approval("..")`.
+`.require_approval("..")`. Approving a tool call doesn't check that the user may perform the
+action — authorize inside the tool (`user.authorize(OrderPolicy::refund, &order).await?`), as in a
+route handler.
 
 When gated, `prompt().await` does not run the tool: `response.is_awaiting_approval()` is true
 and `response.pending_approvals` holds each `PendingApproval` (`id`, `tool`, `arguments`,
@@ -730,7 +842,7 @@ be returned from durable workflow steps.
 
 ## Classification
 
-Providers: `laravel-cloud` (`cloudflare/clef-2`, default), `typesafe` (`jev-1.14`), `gemini`
+Providers: `laravel-cloud` (`cloudflare/clef-2`, default), `typesafe` (`jev-1.14.0`), `gemini`
 (`gemini-decision-2`). Input can be text, a `serde_json::Value`, an `UploadedFile`/`Attachment`,
 or text plus `.context(&value)` and `.attach(..)`.
 

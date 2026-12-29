@@ -34,7 +34,7 @@ from it without checking that the API exists in the released crate.
             ~/.cargo/registry/src/*/laravel-rust-<new>/docs
    ```
 
-   `docs/documentation.md` is the table of contents: 70 guides in 12 sections. A new file
+   `docs/documentation.md` is the table of contents: 72 guides in 12 sections. A new file
    there means a new reference section, and `upgrade.md` lists the breaking changes for the
    release — read it first, and mark anything under **Unreleased** as unreleased rather than
    describing it as current behaviour.

@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Routing, handlers, middleware, and HTTP
 
@@ -11,7 +11,7 @@ Official guides: `routing`, `handlers`, `middleware`, `requests`, `responses`, `
 - ❌ Axum's `Form<T>`, `Json<T>`, or `Query<T>` for request input. ✅ Laravel's `Valid<T>`, `Query<T>` (`#[laravel::query]`), or `Request::parse`. Axum's extractors return plain text and skip your error handling, so users never see their validation errors.
 - ❌ Putting `Request` or `Valid<T>` before another argument. ✅ They read the body, so they must be **last**. Add `#[debug_handler]` to find the offender.
 - ❌ Assuming `GET` needs a separate `HEAD` route. ✅ A `GET` route already answers `HEAD`.
-- ❌ Forgetting `without_middleware::<PreventRequestForgery>()` on webhooks. ✅ Stripe can't send a CSRF token; exclude the route.
+- ❌ Forgetting `without_middleware::<PreventRequestForgery>()` on webhooks. ✅ Stripe can't send a CSRF token; exclude the route (or put it in `src/routes/api.rs` — Laravel skips CSRF on stateless API requests, even with `stateful_api()`).
 - ❌ Reading the body in middleware without loading it first. ✅ Call `request.load_input().await?` first — Laravel doesn't read a body until asked.
 - ❌ Expecting `419 Page Expired` on CSRF failure. ✅ Since 0.3.0 it is `403` with `laravel::http::middleware::TokenMismatch` and an `X-CSRF-Error: token-mismatch` header.
 - ❌ Registering a middleware that needs the session or the user globally. ✅ Global middleware run before routing and before `StartSession`; attach those to routes or the `web` group.
@@ -20,6 +20,8 @@ Official guides: `routing`, `handlers`, `middleware`, `requests`, `responses`, `
 - ❌ Building a `File` path from raw user input. ✅ Use a typed ID, look the path up in the database, or serve through a filesystem disk — `..` or a leading `/` reads arbitrary files.
 - ❌ Reading signed-URL values with `Valid<T>` or `request.parse()`. ✅ The signature covers the URL, not the body — read route parameters, `Query<T>`, or `request.query()`.
 - ❌ Expecting a fallback to catch a `POST` to a missing page. ✅ A fallback handles `GET` and `HEAD` only; other methods get `404` without running the fallback or its middleware.
+- ❌ Hand-rolling a login rate limiter or expecting the login form to be unthrottled. ✅ Since 0.6.0 `attempt` and `validate` already allow five attempts per minute per login and client network — `.throttle(Limit::per_minute(n))` only changes it, and a throttled JSON login is `429`.
+- ❌ Trusting every `X-Forwarded-*` header a proxy sends. ✅ Since 0.6.0 list the ones it sets with `trust_forwarded_headers([..])` — otherwise a client-supplied `X-Forwarded-Host` can pick the host in your generated URLs.
 
 ## Routing
 
@@ -43,9 +45,16 @@ Application::configure()
     .with_routing(|routing, _| {
         routing
             .web(routes::web::routes)   // web group: sessions, encrypted cookies, CSRF
-            .api(routes::api::routes);  // api group: stateless, prefixed /api
+            .api(routes::api::routes);  // api group: stateless by default, prefixed /api
     })
 ```
+
+Since 0.6.0 the `api` group is stateless **by default**: authenticate its requests with personal
+access tokens (`auth.tokens()`, `Authenticate`), or call `middleware.stateful_api()` in
+`with_middleware` so your own frontend's session cookie (with CSRF protection) authenticates
+`src/routes/api.rs`. See `references/auth-sessions.md` for both. API requests that use a session
+follow `PreventStaleDatabaseReads` when your `web` middleware group has it (0.7.0). Laravel still
+skips CSRF checks on stateless API requests when `stateful_api()` is on.
 
 `routing.routes(..)` registers a file in neither group — no session, no CSRF, no prefix, so you
 choose its middleware yourself:
@@ -231,6 +240,10 @@ its singular. A module without `create`/`edit` (an API module) gets only the oth
 `single()` registers only `show`, `edit`, and `update` — a single resource may have any action
 except `index`. `shallow()` keeps the parent in `index`/`create`/`store` but drops it from
 `show`/`edit`/`update`/`destroy`, giving `/comments/{comment}`.
+
+Since 0.6.0 the parameter follows new English singular rules: `caches` → `{cache}`, `media` →
+`{medium}`, `data` → `{data}`, `lenses` → `{lens}` (it was `{cach}`, `{media}`, `{datum}`,
+`{lense}`). Rename handler arguments that relied on the old name; the code still compiles.
 
 Not every handler folder is a parent resource: `resource!(admin::users)` would route
 `/admin/{admin}/users`. Import the module and add the prefix with a group instead:
@@ -755,6 +768,22 @@ yourself.
 > [!WARNING]
 > With more than one proxy (a CDN in front of a load balancer), `"*"` reports the address of the
 > proxy before the last one. List every proxy's network instead.
+
+By default Laravel believes every `X-Forwarded-*` header a trusted proxy sends, including
+`X-Forwarded-Host`, which replaces the request's host — a proxy that passes a client's
+`X-Forwarded-Host` through would let the client choose the host in the URLs you generate. Since
+0.6.0, list the headers your proxy sets with `trust_forwarded_headers`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["10.0.0.0/8"]);
+    middleware.trust_forwarded_headers(["X-Forwarded-For", "X-Forwarded-Proto"]);
+})
+```
+
+Laravel removes the forwarded headers you leave out from every request. In this example,
+`request.ip()` still returns the client's address, while `request.origin()` uses the host your
+proxy sent in the `Host` header.
 
 ### Trusting hosts
 
@@ -1588,7 +1617,9 @@ invalid!(email => "That email is already invited.");
 ### Reporting and carrying on
 
 Sometimes a failure shouldn't break the request. `laravel::report` logs the error with the
-request's context and passes it to your reporters, then your handler continues:
+request's context and passes it to your reporters, then your handler continues. The HTTP client
+returns `Ok(response)` for `4xx`/`5xx` by default, so call `.ensure_successful()` first — it turns
+any non-2xx status into `Error::Status`:
 
 ```rust
 let recommendations = client::get(url)
@@ -1681,6 +1712,12 @@ HTTP responses while `APP_DEBUG=false`; add `debug = "line-tables-only"` under
 of logs and reporters — ignored errors still render normally. `dont_flash` excludes extra sensitive fields from old input with dot notation;
 `password`, `password_confirmation`, and `current_password` are never flashed.
 
+On Laravel Cloud, turning on error monitoring for an environment sets the
+`LARAVEL_CLOUD_ERROR_MONITORING` variable, which turns `capture_backtraces` on without a code
+change and sends every reported failure to the environment's Issues page with its stack trace and
+what was running (a request's method, URL, route, and headers, or a command's name and command
+line).
+
 `render` renders a type your own way. It receives the error, the request, and the status, and
 returns `Option<Response>`; `None` falls back to Laravel's rendering. Laravel sends exactly what
 you return, so include the status or the response is `200 OK`:
@@ -1761,7 +1798,7 @@ Inside reporters, responders, and tests:
 | `downcast_ref::<PaymentError>()` | The underlying `PaymentError`, if it is one. |
 | `chain()` | Its context messages, followed by the error and its causes. |
 | `location()` | Where it was created (for example, `src/http/handlers/orders.rs:42:31`). |
-| `frames()` | Structured stack `Frame`s (`function`, `file`, `line`, `column`, `in_app`), most recent first (0.4.0). |
+| `frames()` | Structured stack `Frame`s (`function`, `file`, `line`, `column`, `in_app`), most recent first (0.4.0); since 0.6.0 the list starts at the `?` that converted the error or the line that panicked. |
 
 ### Testing errors
 
@@ -1808,9 +1845,11 @@ rate_limit::clear(&key).await?;           // reset on success
 
 For limits that count only failed attempts (e.g. coupon codes) call `rate_limit::check(&key, limit)`
 (verify capacity without incrementing) and `rate_limit::hit(&key, limit)` only on failure. For a
-login form, prefer `auth.attempt(..).throttle(limit)` (see auth-sessions), which clears the count
-on success and reports the wait as a validation error; use `attempt`/`clear` yourself only when
-you want a `429`.
+login form use `auth.attempt(..)` (see auth-sessions): since 0.6.0 `attempt` and `validate` allow
+**five attempts per minute** per login and client network without any setup, clear the count on
+success, and report the wait as a validation error (`429` for JSON clients since 0.6.0). Call
+`.throttle(limit)` only to change that number; use `rate_limit::attempt`/`clear` yourself only for
+your own limits.
 
 Attempts are tracked in your default cache store. Memory, database, and Redis all support rate
 limiting; the memory store is local to one process and resets on restart, so use it only for

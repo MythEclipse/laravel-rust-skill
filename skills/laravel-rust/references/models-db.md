@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Database, queries, and models
 
@@ -25,6 +25,10 @@ Official guides: `database`, `queries`, `pagination`, `schema`, `migrations`, `s
 - ❌ Editing or renaming a migration that has already run. ✅ Migrations are forward-only; write a new migration (`drop_column`, `alter`).
 - ❌ Chaining a custom factory state after `count(n)`. ✅ Call state methods first — `count` returns `Many<T>`, which has no custom methods.
 - ❌ Running `migrate:fresh` against a shared database. ✅ It drops every table and view, including ones created outside Laravel.
+- ❌ A `String` field reading a PostgreSQL `ip_address` column. ✅ Since 0.6.0 `table.ip_address(..)` creates `inet`, not `varchar(45)` — use `std::net::IpAddr`, or keep the column as `table.string("ip_address").length(45)`.
+- ❌ Relying on the old default table for an irregular model name (`Feedback` → `feedbacks`). ✅ Since 0.6.0 it is `feedback`; keep the old table with `#[model(table = "feedbacks")]` and `.references("feedbacks")` in migrations instead of `.constrained()`.
+- ❌ Naming `RelationCount` in a signature. ✅ Since 0.6.0 relationship counts return `laravel::model::RelationAggregate<u64>`; calls like `.ge(3)` are unchanged.
+- ❌ Expecting MySQL/MariaDB `upsert` to match conflicts on an unlisted unique index. ✅ Since 0.6.0 it fails with a unique violation; the identifying columns need their own unique index on every database.
 
 ## Models
 
@@ -59,6 +63,14 @@ database-assigned value back.
 | Key | The `id` field | `#[key]` on another field |
 | Column | The field's name | `#[column("is_admin")]` on the field |
 | Route key | The key | `#[model(route_key = "slug")]` |
+
+Since 0.6.0 Laravel uses new English plural/singular rules, so a few default table names changed:
+`Feedback` → `feedback`, `Medium` → `media`, `Schema` → `schemas`, `CameraLens` →
+`camera_lenses`, `Travel` → `travel`, `Energy` → `energies`. Your code still compiles, so check
+any model whose name is uncountable or irregular; keep the old table with
+`#[model(table = "feedbacks")]` (and in migrations use
+`table.foreign_id("feedback_id").references("feedbacks")` instead of `.constrained()`, which
+follows the same rules). The `plural` and `singular` string helpers return the new spellings too.
 
 Key generation follows the key type: integers are assigned by the database, `Uuid` gets a
 time-ordered v7 on create, `Ulid` gets a ULID, and `String` must be supplied. Since 0.4.0
@@ -329,6 +341,11 @@ connects them, Laravel answers `500` naming both models instead of binding the c
 (and a hand-written `RouteModel` always fails as a scoped child); a preceding plain (non-model)
 parameter still binds unscoped. Opt a route out with `without_scoped_bindings`.
 
+Since 0.6.0 `resource!` route parameters follow the new English singular rules: `caches` now uses
+`{cache}` (was `{cach}`), `media` uses `{medium}` (was `{media}`), `data` uses `{data}` (was
+`{datum}`), and `lenses` uses `{lens}` (was `{lense}`). The handler parameter still matches the
+model's struct name, so re-check any resource whose module name is uncountable or irregular.
+
 ### Creating, updating, deleting
 
 ```rust
@@ -476,9 +493,10 @@ Post::upsert(posts, [Post::id], [Post::votes, Post::views]).await?;
 User::upsert(users, [User::email], (User::name, User::email_verified_at)).await?;
 ```
 
-PostgreSQL and SQLite need a unique index on the identifying columns; MySQL and MariaDB detect
-conflicts using every primary or unique index. Neither `insert` nor `upsert` runs hooks, dispatches
-events, or creates nested related models.
+The identifying columns must have a unique index, as with the query builder's `upsert`. Neither
+`insert` nor `upsert` runs hooks, dispatches events, or creates nested related models. Since 0.6.0
+a row that conflicts with an existing row on another unique index fails with a unique violation
+(MySQL and MariaDB previously updated that other row).
 
 #### Replicating
 
@@ -722,6 +740,27 @@ let prolific = User::query().filter(User::posts.count().ge(3)).get().await?;
 let popular  = User::query().filter(User::posts.count_where(Post::votes.gt(10)).ge(3)).get().await?;
 let busiest  = User::query().order_by(User::posts.count().desc()).limit(10).get().await?;
 ```
+
+Since 0.6.0 `count()` and `count_where` return `laravel::model::RelationAggregate<u64>` (was
+`laravel::model::RelationCount`); calls such as `User::posts.count().ge(3)` are unchanged, but
+replace the type name if a signature names it. You may also filter and sort by a relationship's
+sum, average, minimum, or maximum with the same comparisons:
+
+```rust
+let top_authors = User::query()
+    .with_sum(User::posts, Post::votes)
+    .order_by(User::posts.sum(Post::votes).desc())
+    .paginate(25)
+    .await?;
+
+let admired = User::query()
+    .filter(User::posts.avg(Post::votes).ge(10.0))
+    .get()
+    .await?;
+```
+
+For models with no related rows, `sum` evaluates to `0` while `avg`, `min`, and `max` evaluate to
+`NULL`, so add `.has(...)` when you want to exclude them.
 
 ### Eager loading
 
@@ -1230,6 +1269,31 @@ use laravel::db::AssertSqlSafe;
 db::table("posts").select([db::raw!(AssertSqlSafe(format!("{function}(created_at)"))).alias("at")]);
 ```
 
+Captures in `db::raw!` also accept query expressions — columns, conditions, subqueries, and other
+raw fragments — not only bound values. Accept `impl db::IntoExpr`, convert each argument with
+`into_expr()`, and embed it; Laravel quotes column identifiers, binds values as parameters, and
+updates table aliases automatically, whether you pass `col(...)` or a typed model column:
+
+```rust
+use laravel::db::{self, Condition, IntoExpr, col};
+
+pub fn intersects(left: impl IntoExpr, right: impl IntoExpr) -> Condition {
+    let (left, right) = (left.into_expr(), right.into_expr());
+
+    db::raw!("st_intersects({left}, {right})").into()
+}
+
+let nearby = db::table("stores")
+    .filter(intersects(col("stores.location"), delivery_zone))
+    .get()
+    .await?;
+
+let nearby = Store::query()
+    .filter(intersects(Store::location, delivery_zone))
+    .get()
+    .await?;
+```
+
 ### Inserts
 
 Use `insert` with `db::values!`, writing each column as a `column: value` pair (quote a key that
@@ -1254,11 +1318,12 @@ unique constraint, but may suppress other errors — MySQL can substitute a defa
 value — so use `insert` when invalid input must fail. `insert_using([columns], subquery)` inserts
 rows from another query, matching the target columns to the subquery's selected columns in order.
 
-Upserts: `upsert(rows, unique_columns, update_columns)`. On PostgreSQL and SQLite the identifying
-columns need a unique index; MySQL and MariaDB ignore that list and detect conflicts using every
-primary or unique index. To compute values from the existing row, pass `values!` as the third
-argument and reference incoming values with `db::excluded(column)`, qualifying existing columns
-with the table name:
+Upserts: `upsert(rows, unique_columns, update_columns)`. The identifying columns must have a
+unique index. When an incoming row conflicts with an existing row on another unique index,
+`upsert` fails with a unique violation (since 0.6.0 — MySQL and MariaDB previously updated the
+other row). To compute values from the existing row, pass `values!` as the third argument and
+reference incoming values with `db::excluded(column)`, qualifying existing columns with the table
+name:
 
 ```rust
 db::table("page_views")
@@ -1286,6 +1351,33 @@ db::table("users").filter(col("id").eq(1)).update(values! { "options->theme": "d
 Table-level updates and deletes cannot include joins, `having`, unions, ordering, or limits — filter
 by a subquery instead (`col("id").is_in(db::table(..))`). Model queries wrap the query in a
 subquery for you, so they support joins, ordering, and limits directly.
+
+When each row needs a different value from another table or query, `update_from(source, condition,
+values! { .. })` updates every row in one statement — pass the source of the values, the condition
+that pairs its rows with the table's rows, and the values to set:
+
+```rust
+use laravel::db::{self, col, values};
+
+let returned = db::table("returns")
+    .select(("product_id", col("quantity").sum().alias("quantity")))
+    .filter(col("processed_at").is_null())
+    .group_by(["product_id"]);
+
+db::table("products")
+    .update_from(
+        db::sub(returned, "returned"),
+        col("returned.product_id").eq(col("products.id")),
+        values! { stock: col("products.stock") + col("returned.quantity") },
+    )
+    .await?;
+```
+
+Rows without a matching source row keep their values. Qualify each column you read with its table
+(`products.stock`), and group the source first when it could have more than one row per updated
+row. A raw source also works (on PostgreSQL, `unnest(array[{...ids}]::bigint[],
+array[{...counts}]::bigint[]) as counted (id, stock)`). Model queries provide `update_from` too,
+and it sets the model's `updated_at` timestamp.
 
 `delete()` returns the deleted count. `truncate()` empties the whole table and resets the
 auto-increment counter, and errors instead of running when the query has a filter, join, `having`,
@@ -1315,6 +1407,23 @@ while preventing modifications. Locking queries always run against the primary. 
 omits rows locked by others and `no_wait()` fails immediately — on MySQL both need 8.0+, on
 MariaDB `skip_locked` needs 10.6+. SQLite has no row-level locks but allows one writer, so retry
 contested transactions with `db::transaction_with_attempts`.
+
+When a query joins other tables, a lock covers the rows of every table it reads; call
+`lock_only(["o"])` with a table's name or alias to lock just that one. On MySQL `lock_only`
+requires 8.0+, and MariaDB locks every table's rows regardless. On PostgreSQL, `lock_for_update`
+also makes other transactions wait before inserting a row whose foreign key references the locked
+row; use `lock_for_no_key_update()` when you won't change the locked row's key or delete it (on
+MySQL and MariaDB it works like `lock_for_update`):
+
+```rust
+let status: Option<String> = db::table("orders as o")
+    .join("customers as c", col("c.id").eq(col("o.customer_id")))
+    .filter(col("o.id").eq(42) & col("c.active").eq(true))
+    .lock_for_update()
+    .lock_only(["o"])
+    .value("o.status")
+    .await?;
+```
 
 ### Debugging
 
@@ -1383,7 +1492,7 @@ Table options, honored by MySQL and MariaDB (others ignore what they don't suppo
 | `enumeration(name, ["draft", "published"])` | Text restricted to the listed values |
 | `set(name, values)` | A MySQL/MariaDB `set` |
 | `json`, `jsonb` | JSON document; only PostgreSQL distinguishes `jsonb` |
-| `date`, `time`, `time_tz` | Calendar date or time of day; only PostgreSQL stores `time_tz`'s zone |
+| `date`, `time`, `time_tz` | Calendar date or time of day; only PostgreSQL stores `time_tz`'s zone, and Laravel reads the value as its time in UTC |
 | `date_time` | Wall-clock date and time without a zone |
 | `timestamp` | A moment in time, written in UTC |
 | `timestamps()` | Nullable `created_at` and `updated_at` |
@@ -1393,11 +1502,13 @@ Table options, honored by MySQL and MariaDB (others ignore what they don't suppo
 | `binary` | Binary data |
 | `uuid`, `ulid` | A UUID or ULID |
 | `foreign_id`, `foreign_uuid`, `foreign_ulid` | Another table's key, ready for a foreign key |
-| `ip_address`, `mac_address` | A network address, stored as text |
+| `ip_address` | IPv4 or IPv6 address: `inet` on PostgreSQL, text on other databases |
+| `mac_address` | A MAC address, stored as text |
 | `geometry`, `geography` | Spatial value; PostgreSQL needs PostGIS |
 | `vector(name, dimensions)` | Fixed-length embedding |
 | `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id`, indexed together |
 | `remember_token()` | Nullable `remember_token` of 100 characters |
+| `raw_column(name, "ltree")` | Any other type your database supports, written as SQL; define a Rust type to read it (see Custom database types below) |
 
 Rust mappings: integers → `i64`/smaller, `float`/`double` → `f64`, `decimal` → `Decimal`,
 `boolean` → `bool`, text types/`enumeration`/`set`/`mac_address` → `String`, `json`/`jsonb` →
@@ -1405,6 +1516,77 @@ Rust mappings: integers → `i64`/smaller, `float`/`double` → `f64`, `decimal`
 timestamps and other date/time types → `Timestamp` (or `civil::DateTime` for wall-clock), `year` →
 `i32`, `binary` → `Vec<u8>`, `uuid` → `str::Uuid`, `ulid` → `str::Ulid`, `ip_address` →
 `std::net::IpAddr`, `vector` → `db::Vector`. A `.nullable()` column maps to `Option<T>`.
+
+On PostgreSQL `table.ip_address(..)` creates an `inet` column since 0.6.0 (it was `varchar(45)`);
+existing columns don't change, and `IpAddr` fields read both types. A `String` field cannot read an
+`inet` column — it fails on any database migrated from scratch — so use `std::net::IpAddr` or keep
+the column as `table.string("ip_address").length(45)`.
+
+### Custom database types
+
+Your database may have column types Laravel has no Rust type for, especially PostgreSQL
+extensions such as `ltree`. Create the column with `raw_column(name, "type")`, which takes the
+column's type as SQL:
+
+```rust
+tx.query("CREATE EXTENSION IF NOT EXISTS ltree").statement().await?;
+
+tx.schema()
+    .create("categories", |table| {
+        table.id();
+        table.string("name");
+        table.raw_column("path", "ltree").unique();
+    })
+    .await?;
+```
+
+Then define a Rust type and implement `db::Decode`. `row.raw(index)` returns the column's `bytes`
+and `type_name` so you can reject another type; PostgreSQL sends each type in its own binary
+format (an `ltree` is version `1` followed by the path's text):
+
+```rust
+use laravel::db::{Decode, Row, Value};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct CategoryPath(pub String);
+
+impl Decode for CategoryPath {
+    fn decode(row: &Row, index: usize) -> laravel::Result<Self> {
+        let column = row.raw(index)?;
+
+        match (column.type_name, column.bytes) {
+            ("ltree", [1, path @ ..]) => {
+                Ok(Self(std::str::from_utf8(path)?.to_owned()))
+            }
+            (name, _) => Err(laravel::Error::msg(format!(
+                "can't read `{name}` as a category path"
+            ))),
+        }
+    }
+}
+```
+
+Convert it into a `db::Value` to save it and use it in conditions — PostgreSQL converts text to
+the column's type, so return the value as you would write it in SQL:
+
+```rust
+impl From<&CategoryPath> for Value<'_> {
+    fn from(path: &CategoryPath) -> Self {
+        path.0.clone().into()
+    }
+}
+
+impl From<CategoryPath> for Value<'_> {
+    fn from(path: CategoryPath) -> Self {
+        path.0.into()
+    }
+}
+```
+
+The type now works as a model field (`Category::first_where(Category::path.eq(science))`) or a
+`db::FromRow` field. For a nullable column implement `db::Nullable` too, so an
+`Option<CategoryPath>` can be saved (`fn null() -> Value<'static> { Value::Text(None) }`).
 
 ### Column modifiers
 
@@ -1493,9 +1675,11 @@ Also available: `drop_full_text`, `drop_spatial_index`, `drop_vector_index`, and
 ### Foreign keys
 
 `constrained()` infers the referenced table from the column name, so `user_id` references `id` on
-`users`. Use `references` for an explicit table, `.column(..)` for a column other than `id`, or
-`foreign` for composite keys. Chain column modifiers such as `.nullable()` **before**
-`constrained`/`references`, since those transition the builder to the constraint:
+`users` — following the 0.6.0 plural rules, so an irregular table name may need an explicit
+`references("feedbacks")` instead. Use `references` for an explicit table, `.column(..)` for a
+column other than `id`, or `foreign` for composite keys. Chain column modifiers such as
+`.nullable()` **before** `constrained`/`references`, since those transition the builder to the
+constraint:
 
 ```rust
 table.foreign_id("author_id").nullable().references("users").null_on_delete();
@@ -1622,6 +1806,7 @@ the transaction. MySQL and MariaDB implicitly commit on DDL, so keep each table 
 file there.
 
 Framework tables ship as macros, each defining and running `migrate` in a transaction:
+`laravel::auth::tokens_table!()` (personal access tokens, new in 0.6.0),
 `laravel::cache::tables!()` (`cache`, `cache_locks`), `laravel::feature::table!()` (`features`),
 `laravel::queue::tables!()` (`jobs`, `failed_jobs`, `job_batches`, `job_batch_jobs`),
 `laravel::session::table!()` (`sessions`), `laravel::workflow::tables!()` (five `workflow_*`
@@ -2139,7 +2324,9 @@ DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc&journal_mode=wal&sync
 
 The path is relative to the application root, and `mode=rwc` creates the file on first use if the
 parent directory exists. `journal_mode`, `synchronous`, and `busy_timeout` (milliseconds) may be set
-in the URL; omitted options keep their defaults.
+in the URL; omitted options keep their defaults. Name a SQLite VFS with `vfs` — one SQLite includes
+such as `unix-dotfile`, or one your application registers before it connects
+(`?mode=rwc&vfs=unix-dotfile`).
 
 Start extra connections from `Database::from_env(env)` so the default keeps reading
 `DB_CONNECTION`, `DATABASE_URL`, `DB_MAX_CONNECTIONS`, `DB_TIME_PRECISION`, and the read/write
@@ -2223,7 +2410,8 @@ name, `#[db(rename = "..")]` maps another column, extra columns are ignored, and
 a `NULL` in a non-`Option` field errors. `#[db(json)]` decodes a JSON column into any `Deserialize`
 field (on an `Option` field, both SQL NULL and JSON `null` read as `None`). `Newtype` makes a
 single-field wrapper bind and decode as its inner value. For custom conversions implement
-`db::Decode`, using `index` (the zero-based column position) with `row.try_get`.
+`db::Decode`, using `index` (the zero-based column position) with `row.try_get`, or `row.raw` for a
+column type of its own (see Custom database types under Schema).
 
 ### Returning IDs and rows
 
@@ -2240,9 +2428,12 @@ and `DELETE`, and MySQL not at all.
 value while `{...roles}` spreads it. Deriving `Enum` stores a fieldless enum as text using its
 Serde names (a string matching no variant errors when read); enums whose variants hold data derive
 `db::Json` and live in a JSON column. `Uuid` binds natively on PostgreSQL and as text elsewhere,
-`Ulid` and `IpAddr` always as text. `Decimal` maps to `NUMERIC` on PostgreSQL, `DECIMAL` on MySQL,
-and `NUMERIC` or text on SQLite — parse from strings, not floats, and store higher-precision
-decimals in a text column on SQLite since it stores fractional `NUMERIC` as floating point.
+and `Ulid` always as text. Use `std::net::IpAddr` (or `Ipv4Addr`/`Ipv6Addr`) to read and write
+`ip_address` columns, whether the database stores them as PostgreSQL's native `inet` or as text
+(a `String` field can't read an `inet` column since 0.6.0). `Decimal` maps to `NUMERIC` on
+PostgreSQL, `DECIMAL` on MySQL, and `NUMERIC` or text on SQLite — parse from strings, not floats,
+and store higher-precision decimals in a text column on SQLite since it stores fractional
+`NUMERIC` as floating point.
 
 Failures return `laravel::Error`, so `?` from a handler yields a `500`. The message includes the
 database error, connection name, driver, and SQL (bound values are omitted) plus the call site.
