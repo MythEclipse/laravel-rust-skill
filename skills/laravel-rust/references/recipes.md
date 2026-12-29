@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — the recipes were compile-checked against 0.3.0 and re-checked against the 0.5.0 docs; re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — the recipes were compile-checked against 0.3.0 and re-checked against the 0.7.0 docs; re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Worked combinations and gotchas
 

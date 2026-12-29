@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Console commands, scheduling, strings, time, and lottery
 
@@ -172,7 +172,10 @@ lock is released when the command finishes; if the process is killed it expires 
 
 - Exit code when skipped is `0` by default; pass `--isolated=12` (0–255) to change it.
 - Command structs can scope the lock with `fn isolatable_id(&self) -> impl Display` (e.g. a team
-  id) and change the fallback expiry with `fn isolation_lock_expires_at(&self) -> Span`.
+  id) and change the fallback expiry with `fn isolated_for(&self) -> Span` (named
+  `isolation_lock_expires_at` before 0.6.0 — the old name is ignored, leaving the one-hour default).
+  On a command function, pass the duration in the attribute instead:
+  `#[command("feeds:sync", isolated, isolated_for = 10.minutes())]`.
 
 ### Output streams
 
@@ -732,7 +735,10 @@ characters, not bytes, so `"这是一段中文".take(2)` is `"这是"`. Methods 
 | `"blog_posts".singular()` | `blog_post` |
 | `"people".singular()` | `person` |
 
-Both use English rules; in `BlogPost` only the last word changes and keeps its case.
+Both use English rules; in `BlogPost` only the last word changes and keeps its case. Since 0.6.0
+they follow Laravel's newer inflection rules, so a few words differ from earlier versions:
+`"feedback".plural()` is `feedback`, `"medium".plural()` is `media`, and `"camera_lens".plural()`
+is `camera_lenses` — the same rules drive default model table names and resource route parameters.
 
 | Substrings | Result |
 |---|---|

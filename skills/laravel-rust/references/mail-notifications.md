@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Mail, notifications, Slack, and SMS
 
@@ -258,6 +258,27 @@ mail::to(&order.user)
     .await?;
 ```
 
+A worker tries each queued email three times: 10 seconds before the second try, a minute before the
+third. If the provider is down longer, the email becomes a failed job. Keep trying longer with
+`MAIL_TRIES` and `MAIL_BACKOFF` in `.env` — these cover all queued email, including password
+reset and verification emails:
+
+```ini
+MAIL_TRIES=8
+MAIL_BACKOFF=10,60,600
+```
+
+With those values the worker waits 10 seconds, then a minute, then 10 minutes before each remaining
+try. For one email, call `tries` and `backoff` when queueing it:
+
+```rust
+mail::to(&order.user)
+    .queue(OrderShipped::new(order)?)
+    .tries(5)
+    .backoff([30.seconds(), 5.minutes()])
+    .await?;
+```
+
 Laravel renders the email when you queue it and encrypts it with the application key, so password
 reset links are safe in the queue. Like every job it waits for the current database transaction to
 commit, and a rollback discards it. Content is fixed at dispatch, so a delayed email shows the order
@@ -332,6 +353,7 @@ Message::new()
 | `MAIL_MAILER` | Default mailer | `log` |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | Default sender | `hello@example.com` / `APP_NAME` |
 | `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE` | Where queued mail goes | Default queue |
+| `MAIL_TRIES`, `MAIL_BACKOFF` | How many times a worker tries each queued email, and the seconds between tries (comma-separated) | `3` and `10,60` |
 | `MAIL_LOGO_URL` | Header image | None (shows `APP_NAME`) |
 | `RESEND_API_KEY` | Resend API key | — |
 | `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | SES credentials; unset, the AWS SDK defaults (IAM role) apply | — |
@@ -390,6 +412,9 @@ fn mail(env: &Env) -> Mail {
 
 Declare `mod mail;` in `src/config/mod.rs`, then send with `mail::mailer("marketing")`.
 
+`laravel::config::mail::Mail` gained `tries` and `backoff` fields (0.6.0) — an exhaustive struct
+literal needs them or `..Mail::from_env(env)`.
+
 ### Tracing and logging
 
 Each email is traced in a `mail.render` span and a `mail.send` span carrying the mailable's type, the
@@ -401,6 +426,18 @@ the code that queued it. Each successful send writes a `debug` line under `larav
 Implement `laravel::mail::Transport`. The transport receives an already-rendered, validated email;
 return provider errors from `send` so workers retry. A `4xx` from `ensure_successful` other than
 `408`, `409`, or `429` fails the email immediately without retrying.
+
+Some providers accept the request with a `200`, then report in the body that they can't deliver the
+email (a bounced address, say). Return a `laravel::queue::Refused` error to fail those without
+retrying:
+
+```rust
+use laravel::queue::Refused;
+
+if accepted.bounced {
+    return Err(Refused::new("the recipient's address bounced").into());
+}
+```
 
 ```rust
 impl Transport for PostmarkTransport {
@@ -602,7 +639,8 @@ the target from `&Vec<T>`, `&Authenticated<T>`, or a relationship wrapper — pa
 `queue` dispatches **one job per notifiable per channel**, so three users and two channels make six
 jobs and a failed text message retries only that text message. Without `on_connection`/`on_queue`,
 email jobs use `MAIL_QUEUE_CONNECTION`/`MAIL_QUEUE`, SMS jobs use `SMS_QUEUE_CONNECTION`/`SMS_QUEUE`,
-and Slack and package-channel jobs use the default connection and queue. Queueing inside a database
+and Slack and package-channel jobs use the default connection and queue. Email jobs also follow
+`MAIL_TRIES` and `MAIL_BACKOFF`. Queueing inside a database
 transaction defers dispatch until commit, and a rollback discards the notifications.
 
 Since 0.5.0 `notification::to(&user).locale("es").queue(..)` sends in the recipient's language
@@ -728,6 +766,22 @@ impl Discord {
 context, so it may read configuration and resolve services. `check` runs on each message as the
 notification builds it, so a message the provider would refuse fails at the call site and in your
 tests rather than on a worker — use it for documented provider limits.
+
+When `send` returns an error, a queued notification retries unless the error came from a `4xx`
+other than `408`, `409`, or `429` (`ensure_successful` already stops retries on a deleted webhook's
+`404`). If your channel uses a provider's own client crate or the provider reports failures another
+way, return `laravel::queue::Refused` for a message that can never be delivered:
+
+```rust
+use laravel::queue::Refused;
+
+if reply.error.as_deref() == Some("bot_blocked") {
+    return Err(Refused::new("the user blocked the bot").into());
+}
+```
+
+The reason passed to `Refused::new` appears in logs and with the failed job, so leave out secrets
+such as a webhook URL.
 
 `redact_url()` keeps secrets (like a webhook URL) out of traces. When queued, Laravel records the
 channel's `name` in the job payload; without `name` it defaults to the struct's full module path

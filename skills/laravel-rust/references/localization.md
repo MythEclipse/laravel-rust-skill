@@ -1,4 +1,4 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/localization.md`, `docs/validation.md`, `docs/mail.md`, `docs/packages.md`) and https://laravel.com/rust/docs on 2026-12-25 — new in 0.5.0; re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/localization.md`, `docs/validation.md`, `docs/mail.md`, `docs/packages.md`) and https://laravel.com/rust/docs on 2026-12-29 — new in 0.5.0; re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Localization
 
@@ -19,9 +19,11 @@ run `laravel lang:publish <locale>`.
 - ❌ Hand-writing built-in validation messages to translate them. ✅ `laravel lang:publish <locale>` fills every built-in template with empty values, then translate.
 - ❌ Expecting translated validation field names automatically. ✅ Add the English label (`"email address"`) as its own key in the JSON file — the template and the label are translated separately before `:attribute` is filled.
 - ❌ Editing a JSON file and not restarting. ✅ Translation files load at startup; an invalid file fails startup naming the file. Restart after editing.
+- ❌ Deploying only the binary to your own server. ✅ The app reads `lang/` from disk, not from the binary — put the `lang` directory next to the binary (a missing one still starts, in English). Package files, by contrast, are embedded with `laravel::embed!`.
 - ❌ Translating inside `#[mail(subject = "..")]` by hand. ✅ The subject is translated automatically — add the exact subject string (with `{placeholders}`) to the JSON file.
 - ❌ Shipping package translations with `include_str!`. ✅ `app.translations(laravel::embed!("lang"))` in the package service provider; the app's own file wins on the same key.
 - ❌ Forgetting `APP_FALLBACK_LOCALE` when a locale file is partial. ✅ Set it; missing/empty entries fall back to the language without region (`pt_BR` → `pt`) and then to `APP_FALLBACK_LOCALE`, then English.
+- ❌ Translating for `zh_TW`/`zh_HK` in `lang/zh.json`. ✅ Since 0.6.0 `zh` is Simplified Chinese and those visitors no longer read it; add `lang/zh_Hant.json`.
 
 ## Configuration
 
@@ -48,6 +50,10 @@ locale → English text as written.
 Use the exact English string (including placeholders and punctuation) as the key. Files are
 loaded at startup — restart the server after editing; an invalid JSON file fails startup and
 names the file.
+
+Your application reads these files from disk, because they aren't compiled into its binary. When
+you deploy to your own servers, put the `lang` directory next to the binary. If the directory is
+missing, your application still starts, but it shows your text in English.
 
 ## Translating text
 

@@ -2,14 +2,14 @@
 name: laravel-rust
 description: "Builds and debugs Rust apps using the laravel-rust crate."
 license: MIT
-compatibility: Rust 1.99+ (edition 2024); laravel-rust 0.5.x; `database` is optional, but enabling it without sqlite/postgres/mysql is a compile error
+compatibility: Rust 1.99+ (edition 2024); laravel-rust 0.7.x; `database` is optional, but enabling it without sqlite/postgres/mysql is a compile error
 metadata:
   author: rizalaslams
-  version: "0.4.0"
+  version: "0.5.0"
   category: development
   repository: https://github.com/MythEclipse/laravel-rust-skill
-  crate-version: "0.5.0"
-  content-verified: "2026-12-25"
+  crate-version: "0.7.0"
+  content-verified: "2026-12-29"
   tags: "rust, laravel, axum, sqlx, web-framework"
 ---
 
@@ -20,20 +20,22 @@ handlers, validation, sessions, database, queues, mail and testing in one crate.
 Handlers are Axum handlers; the crate re-exports `axum`.
 
 Content verified against the official guides at <https://laravel.com/rust/docs> on
-2026-12-25. Those guides are rendered from the `docs/` folder shipped inside the
+2026-12-29. Those guides are rendered from the `docs/` folder shipped inside the
 published crate, so the same Markdown is available offline at
-`~/.cargo/registry/src/*/laravel-rust-0.5.0/docs/` once the crate is fetched.
+`~/.cargo/registry/src/*/laravel-rust-0.7.0/docs/` once the crate is fetched.
 
 ## Version & Compatibility
 
-- Latest checked: laravel-rust `0.5.0` (the version `laravel new example-app --rust` scaffolds), MSRV Rust `1.99`, edition 2024. `0.4.0`/`0.3.0` notes below still apply where not superseded.
+- Latest checked: laravel-rust `0.7.0` (the version `laravel new example-app --rust` scaffolds), MSRV Rust `1.99`, edition 2024. `0.5.0`/`0.4.0`/`0.3.0` notes below still apply where not superseded.
+- `0.7.0` breaking changes (full list in `docs/upgrade.md`): `config::app::App` gained an `asset_url: Option<String>` field — add `asset_url: None` or `..App::from_env(env)` to exhaustive struct literals. Behavioural: `ASSET_URL` is now honoured at runtime for built Vite assets (upload `public/build` to the CDN or unset it); AI conversations keep references to attached disk/local files and re-read them on later turns (keep files for the conversation's lifetime), OpenAI-compatible providers now receive PDFs/audio/other files and `Attachment::from_url` errors on non-images (attach bytes instead), `web_search()` domain filters are honoured by OpenAI/xAI and error on Gemini, Typesense errors on `null` filters (index a boolean such as `has_author`), `workflow:recover` waits until a run is 15 minutes overdue, `SQS_REGION` overrides `AWS_DEFAULT_REGION` for the `sqs` connection, and new apps ship updated `.agents/skills` (2FA, personal access tokens, password confirmation).
+- `0.6.0` breaking changes (full list in `docs/upgrade.md`): new English plural/singular rules change default table names (`Feedback` → `feedback`, `Medium` → `media`, `Schema` → `schemas`, `CameraLens` → `camera_lenses`, `Travel` → `travel`, `Energy` → `energies`) and resource route parameters (`caches` → `{cache}`, `media` → `{medium}`, `data` → `{data}`, `lenses` → `{lens}`) — pin existing tables with `#[model(table = "...")]` and `.references("...")` instead of `.constrained()`; `isolation_lock_expires_at` → `isolated_for`; `RelationCount` → `RelationAggregate<u64>`; new fields on `S3Disk` (`server_side_encryption`, `kms_key_id`, `bucket_key_enabled`, `storage_class`), `Mail` (`tries`, `backoff`), `Anthropic` (`headers`), `Cloud` (`error_monitoring`, `command_uuid`), `Step`/`StepResponse` (`raw_usage`), `ProviderError` (`usage`), `Event::StreamStart` (`conversation_id`); `#[derive(Authenticatable)]` now adds `token_can` and treats a `two_factor` field as 2FA credentials; `#[validate(distinct)]` on a single-value field is a compile error (use `distinct(field)` on a list). Behavioural: login `attempt`/`validate` allow 5 tries/minute per login and client `/64` network by default without `throttle`, and JSON clients get `429` instead of `422` when throttled; PostgreSQL `table.ip_address(..)` creates `inet` (use `std::net::IpAddr` fields, not `String`); MySQL/MariaDB `upsert` now fails on conflicts with other unique indexes; `zh_TW`/`zh_HK` need `lang/zh_Hant.json`. Two new guides: **API authentication** (personal access tokens) and **Two-factor authentication** — see `references/auth-sessions.md`.
 - `0.5.0` breaking changes (full list in `docs/upgrade.md`): `queue::dispatch` returns `Option<JobId>` (`None` when a unique job is skipped), `queue::bulk` `Vec<Option<JobId>>`, `queue::chain` `Option<ChainDispatched>`; `Query::retry_on_lost_connection` is removed (lost-connection retry is now automatic for reads and writes outside cursors/transactions); `config::app::App` gained `locale` and `fallback_locale` fields (`APP_LOCALE`, `APP_FALLBACK_LOCALE`, both default `en`) — add `..App::from_env(env)` to struct literals. Behavioural: IPv6 guest limits and login throttling count a `/64` network together (use `request.ip_network()` for custom keys); `Auth::validate` works on routes without a session when a session guard is registered; `update!` keeps an explicit `updated_at` value.
 - `0.5.0` new features: **AI SDK** (`ai` feature: agents, tools, structured output, streaming, images, audio, transcriptions, embeddings, classification — see `references/ai-sdk.md`) and **Localization** (`lang::get!`/`lang::choice!`, JSON files in `lang/`, `lang:publish`, mail/notification recipient locales — see `references/localization.md`); vector queries and search embedding accept plain text when `ai` is enabled.
 - `0.4.0` breaking changes (full list in `docs/upgrade.md`): validation choices are arrays (`one_of(["draft", "published"])`, enum variants directly, conditional rules match any array value — compare a whole array with `required_if(ids, json!([1, 2]))`); `#[model]` generates a `load_where` method (rename clashing fields, keep the column with `#[column("load_where")]`); `laravel::str::Ulid` is its own lowercase type (`laravel::str::ulid()`, not `Ulid::new()`); sticky DB connections default to true (`DB_STICKY=false` opts out); scoped nested route bindings between unrelated models answer `500` (add the relationship or `.without_scoped_bindings()`); `RequestGuard::user` takes `&mut Request`; `S3Disk`/`TypesenseEngine` gained fields (use `..S3Disk::from_env(env)` in literals); `first_or_create`/`update_or_create` require a lookup condition at compile time; queue `jobs` index is `(queue, id)`.
 - `0.4.0` changes that bite when porting older code: handlers take `laravel::http::Query<T>` (struct must carry `#[laravel::query]`, which itself derives `Deserialize` — drop `Deserialize` from your `#[derive(..)]` or get `E0119`), path params are `laravel::routing::Params as Path`, middleware is an `async fn(Request, Next) -> Response` marked `#[laravel::http::middleware]` and attached per route group via `route.middleware(mw).group(|route| { ... })`, and `req.current_route()` returns `None` in global middleware (attach after routing to read `route.uri()`).
 - Laravel for Rust is in **beta**: releases before 1.0 may include breaking changes to APIs and configuration.
 - The `0.x` branch on GitHub runs ahead of the published crate; guides there and the **Unreleased** section of `CHANGELOG.md` describe APIs the released crate does not have yet. **Trust the version-matched `docs/` folder inside the crate, not `main`/`0.x`.**
-- If the project pins a different `0.5.x` (or an older `0.4.x`/`0.3.x`), re-verify affected signatures against its own bundled `docs/` before writing code.
+- If the project pins a different `0.7.x` (or an older `0.6.x`/`0.5.x`/`0.4.x`/`0.3.x`), re-verify affected signatures against its own bundled `docs/` before writing code.
 
 ## When to Use
 
@@ -83,7 +85,7 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 | Routes, handlers, middleware, HTTP | references/routing-http.md | routing, handlers, middleware, requests, responses, urls, errors, rate-limiting |
 | Input validation | references/validation.md | validation |
 | Database, queries, models | references/models-db.md | database, queries, pagination, schema, migrations, seeding, models, model-relationships, factories |
-| Auth, sessions, security | references/auth-sessions.md | authentication, authorization, session, cookies, csrf, hashing, passwords, verification, encryption, social-login |
+| Auth, sessions, security | references/auth-sessions.md | authentication, two-factor-authentication, api-authentication, authorization, session, cookies, csrf, hashing, passwords, verification, encryption, social-login |
 | Queues, workflows, tasks, events | references/queues-workflows.md | queues, workflows, tasks, events, broadcasting, websockets, processes |
 | Mail, notifications, Slack, SMS | references/mail-notifications.md | mail, notifications, slack, sms |
 | Files, cache, search, HTTP client | references/storage-cache-search.md | filesystem, cache, redis, search, feature-flags, http-client |
@@ -99,7 +101,7 @@ Do NOT use for PHP Laravel projects or Axum apps that don't depend on the crate.
 | Live end-to-end verification and desktop clients with a local control plane | references/live-e2e-and-desktop.md | cross-cutting: real DB/model run sweep, bounded live runs, auto-start backend from desktop, single-command launcher |
 | SQLite local/desktop app: default connection, zero-config bootstrap, Postgres→SQLite data migration | references/sqlite-local-app.md | cross-cutting: sqlite-only Cargo feature, `Database` default config, in-memory tests, JSON/timestamp row conversion |
 
-70 guides in 12 sections; `docs/documentation.md` is the index (not published as a page), and
+72 guides in 12 sections; `docs/documentation.md` is the index (not published as a page), and
 `docs/upgrade.md` holds the per-release breaking changes (also not published — read it from the
 crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guide>`.
 
@@ -107,6 +109,17 @@ crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guid
 
 | Pitfall | Problem | Solution |
 |---|---|---|
+| `App { .. }` struct literal after upgrading to 0.7.0 | `config::app::App` gained `asset_url: Option<String>` on top of 0.5.0's `locale`/`fallback_locale` — exhaustive literal no longer compiles | Add `asset_url: None` (and locale fields) or spread `..App::from_env(env)` |
+| `ASSET_URL` set in env on a 0.7.0 deploy | Vite assets now load from that URL at runtime (0.5 ignored it), so pages break unless `public/build` is on the CDN | Upload `public/build` to the CDN, or unset `ASSET_URL` |
+| Model table/resource param names after upgrading to 0.6.0 | New English plural/singular rules silently change defaults (`Feedback` → `feedback`, `Medium` → `media`, `Schema` → `schemas`, `CameraLens` → `camera_lenses`, `Travel` → `travel`, `Energy` → `energies`; `caches` → `{cache}`, `media` → `{medium}`, `data` → `{data}`, `lenses` → `{lens}`) — code still compiles | Pin existing tables with `#[model(table = "feedbacks")]` and `.references("feedbacks")` instead of `.constrained()`; check `resource!` params and `plural()`/`singular()` callers |
+| `isolation_lock_expires_at`, `RelationCount`, `#[validate(distinct)]` on a single field, or `fn token_can`/`two_factor:` clash after 0.6.0 | Renamed/removed APIs or compile errors: `isolation_lock_expires_at` is ignored (default 1h lock), `RelationCount` is now `RelationAggregate<u64>`, bare `distinct` on `String` is a compile error, `#[derive(Authenticatable)]` adds `token_can` and reserves `two_factor` | Rename to `isolated_for`, use `RelationAggregate<u64>`, use `#[validate(distinct(field))]` on lists, rename clashing user methods/fields (keep column with `#[column("two_factor")]`) |
+| `String` field for `ip_address` with 0.6.0 migrations | PostgreSQL `table.ip_address(..)` now creates `inet`; fresh/test DBs fail decoding into `String` | Use `std::net::IpAddr` fields, or `table.string("ip_address").length(45)` |
+| `rate_limit::attempt` manual login counting or expecting `422` on throttled JSON login in 0.6.0 | `attempt`/`validate` already throttle 5/minute per login and client `/64` network; JSON clients now get `429` | Remove custom counting or call `.throttle(..)` to change the limit; assert `429` |
+| AI conversation with disk/local `Attachment` files deleted after first reply (0.7.0) | Stored conversations keep file references and re-read files on later turns | Keep attached files for as long as the conversation may continue (uploads are saved with messages) |
+| `Attachment::from_url` for PDFs/audio on OpenAI-compatible providers, or domain filters with Gemini (0.7.0) | Non-image files can't be attached by URL (`from_url` errors; PDFs/audio are now sent instead of silently dropped); Gemini errors on `web_search()` domain filters | Attach file contents instead; remove domain filters from Gemini agents |
+| `null` filter in Typesense or range/list `null` compare in Meilisearch (0.7.0) | Typesense cannot filter by `null` and errors; Meilisearch errors on range/list with `null` | Index a boolean field (e.g. `has_author`) and filter by it; `is_null`/`is_not_null` still work in Meilisearch |
+| `workflow:recover` run manually right after clearing a queue (0.7.0) | Now waits until a run is 15 minutes overdue before re-queueing, avoiding duplicate jobs in busy queues | Run `workflow:recover` again after 15 minutes |
+| `SQS_REGION` vs `AWS_DEFAULT_REGION`, or `zh_TW`/`zh_HK` translations in 0.6.0–0.7.0 | `SQS_REGION` now wins for `sqs`; `zh_TW`/`zh_HK` no longer fall back to `lang/zh.json` (Simplified Chinese) | Set `SQS_REGION` intentionally; add `lang/zh_Hant.json` for Traditional Chinese |
 | Bare `database` feature | Compile error | Enable `database-sqlite`, `-postgres`, or `-mysql` |
 | Assuming a database feature is mandatory | Default features are `inertia` + `minijinja`; `database` is optional and only needs a driver when enabled | Omit `database-*` for a stateless/API-only app after `cargo check` confirms the rest of the feature set |
 | Answering from memory on 0.x APIs | Stale signatures that don't compile | Read the crate's own `docs/` for the pinned version first |
@@ -184,7 +197,7 @@ crate). Every other guide maps to a page at `https://laravel.com/rust/docs/<guid
 | Production `/health` answers `400 Bad Request` HTML while the process is up and local tests pass | `TrustHosts` rejects any Host not in `APP_URL` (+ subdomains); when `APP_URL` is unset it falls back to `localhost`, so the public domain and the loopback health probe both get 400 (host matching ignores the port) | Configure `middleware.trust_hosts([...])` in `with_middleware` with the public domain plus `localhost`, `127.0.0.1`, `[::1]` (optionally extended from an env var); in `local`/`testing` the check is off, which is why tests never see it |
 | `npm run check` fails only after a semantic-release version bump | semantic-release rewrites `package.json` with npm formatting while `vp fmt` expects its own | Add `'package.json'` to `fmt.ignorePatterns` in `vite.config.ts` |
 | A large mechanical port fails `cargo clippy --all-targets -- -D warnings` with dozens of style lints (`collapsible_if`, `unnecessary_map_or`, `useless_format`, `type_complexity`, `too_many_arguments`, `regex_creation_in_loops`, `needless_borrow`, `redundant_closure`, ...) | CI denies warnings, but rewriting generated code to satisfy pedantic style drifts it from the reference implementation | Fix real defects (unused imports/vars, dead code, `invalid_regex`, `if_same_then_else`), then add a `[lints.clippy]` table in Cargo.toml allowing only the style lints; keep correctness lints enabled |
-| Credentialed URL literals such as `https://x-access-token:{token}@github.com/{repo}` written through file tools | Output can be silently rewritten to a literal `***` placeholder, producing clones/pushes that fail at runtime with no compile error | Build the URL by concatenating pieces (scheme, user, `@`, host) or from a helper, and grep generated code for `x-access-token:***` / `***` placeholders before testing |
+| Credentialed URL literals such as `https://x-access-token:{token}@github.com/{repo}` written through file tools | Output can be silently rewritten to a literal `***` placeholder, producing clones/pushes that fail at runtime with no compile error | Build the URL by concatenating pieces (scheme, user, `@`, host) or from a helper, and grep generated code for `x-access-token:***` / `***` placeholders before testing; conversely, when `***` appears in `read_file`/`grep` output for an existing CI `DATABASE_URL`, inspect the raw bytes with Python before 'repairing' it — display output masks credential-like substrings even when the file is intact |
 | GitHub App JWT / token minting fails with `invalid GitHub App private key: InvalidEncoding` while the PEM looks fine | GitHub-issued App keys are PKCS#1 (legacy RSA PEM header), but `ring::signature::RsaKeyPair::from_pkcs8` only parses PKCS#8 DER | Detect the PKCS#1 PEM header and wrap the DER in a PKCS#8 `PrivateKeyInfo` (`SEQUENCE { INTEGER 0, AlgorithmIdentifier rsaEncryption+NULL, OCTET STRING pkcs1 }`) before `from_pkcs8`; accept both headers in one `rsa_key_pair_from_pem` helper and unit-test both fixtures |
 | Google sign-in after migrating from better-auth/NextAuth answers `Error 400: redirect_uri_mismatch` | The OAuth client already has the legacy callback registered (`/api/auth/callback/google`), while the framework defaults to `/auth/{provider}/callback` | Give the callback route the registered path (`route.get("/api/auth/callback/{provider}", social::callback)`) and set `GOOGLE_REDIRECT_URI` to the full registered URL; verify the `location:` of `/auth/google/redirect` contains the exact `redirect_uri` |
 | A repo `.gitignore` contains `*.pem` | New test key fixtures (`tests/fixtures/*.pem`) are silently untracked and CI fails with `couldn't read ... No such file` after the PR is merged | Add `!tests/fixtures/*.pem` and confirm `git ls-files tests/fixtures` lists them before pushing |

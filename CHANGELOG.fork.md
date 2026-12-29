@@ -4,6 +4,45 @@ Changes made in this fork (`MythEclipse/laravel-rust-skill`) on top of upstream
 (`rizalaslams/laravel-rust-skill`). Upstream has no changelog of its own, so this file covers
 only what the fork changes.
 
+## [0.5.0] — 2026-12-29
+
+Retargeted the skill from laravel-rust 0.5.0 to laravel-rust **0.7.0**, verified against the
+`docs/` bundled in the published 0.7.0 crate and its `docs/upgrade.md` (v0.6.0 and v0.7.0
+sections), cross-checked with the `0.x` upgrade guide.
+
+### Added (0.6.0 / 0.7.0)
+
+- `auth-sessions.md` — **API authentication** (personal access tokens, `token_can` scope
+  checks, `laravel::auth::tokens_table!()`) and **Two-Factor Authentication** from the two
+  new 0.6.0 guides; default 5 login attempts/minute per login and client `/64` network;
+  JSON throttled login returns `429` instead of `422`; `#[derive(Authenticatable)]` reserves
+  `token_can` and `two_factor`.
+- `getting-started.md` and `SKILL.md` — v0.6.0/v0.7.0 breaking changes, behavioural changes
+  and 11 new Common Pitfalls rows.
+- `ai-sdk.md` — conversation file references and retention, PDFs/audio sent to
+  OpenAI-compatible providers, `Attachment::from_url` errors on non-images, `web_search()`
+  domain filtering (OpenAI/xAI honoured, Gemini errors), `Step`/`StepResponse` `raw_usage`,
+  `ProviderError` `usage`, `Event::StreamStart` `conversation_id`, `Anthropic` `headers`.
+- `models-db.md` — new English plural/singular rules and resource parameter changes,
+  `RelationAggregate<u64>`, PostgreSQL `inet` IP columns, MySQL/MariaDB upsert conflicts.
+- `validation.md` — `distinct(field)` on list items, `#[validate(distinct)]` on a single
+  value is a compile error, date comparison rules read the field's `date_format`.
+- `views-frontend.md` / `storage-cache-search.md` / `queues-workflows.md` / `console-scheduling.md`
+  — `ASSET_URL` honoured at runtime, `SQS_REGION` precedence, `workflow:recover` 15-minute
+  overdue threshold, `isolation_lock_expires_at` → `isolated_for`, Typesense/Meilisearch
+  null-filter errors, S3Disk/Mail/Cloud config struct fields.
+- `localization.md` — `lang/` files read from disk at deploy (not compiled into the binary),
+  `lang/zh_Hant.json` for `zh_TW`/`zh_HK`.
+
+### Changed
+
+- Verification headers on all 20 reference files bumped to `0.7.0` / `2026-12-29`;
+  `SKILL.md` frontmatter (`crate-version`, `content-verified`, `compatibility`, skill
+  `version`), `metadata.json`, `README.md`, `UPDATING.md` (72 guides),
+  `scripts/verify.sh` and `scripts/check_features.sh` pins updated.
+- `SKILL.md` common pitfalls: a pre-existing tweak noting that `***` in `read_file`/`grep`
+  output for a CI `DATABASE_URL` can be display masking rather than file corruption.
+
 ## [0.4.0] — 2026-12-25
 
 Retargeted the skill from laravel-rust 0.4.0 to laravel-rust **0.5.0**, verified against the

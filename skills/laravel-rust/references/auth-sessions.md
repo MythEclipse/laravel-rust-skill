@@ -1,9 +1,10 @@
-> Verified against the laravel-rust 0.5.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-25 — re-verify before relying on signatures if the project pins a different 0.5.x.
+> Verified against the laravel-rust 0.7.0 crate docs (`docs/`) and https://laravel.com/rust/docs on 2026-12-29 — re-verify before relying on signatures if the project pins a different 0.7.x.
 
 # Authentication, authorization, sessions, and security
 
-Official guides: `authentication`, `authorization`, `session`, `cookies`, `csrf`,
-`hashing`, `passwords`, `verification`, `encryption`, `social-login`.
+Official guides: `authentication`, `two-factor-authentication`, `api-authentication`,
+`authorization`, `session`, `cookies`, `csrf`, `hashing`, `passwords`, `verification`,
+`encryption`, `social-login`.
 
 ## Patterns ✅ / Anti-Patterns ❌
 
@@ -18,8 +19,14 @@ Official guides: `authentication`, `authorization`, `session`, `cookies`, `csrf`
 - ❌ Expecting `419 Page Expired` on CSRF failure. ✅ Since 0.3.0 it is `403` with an `X-CSRF-Error: token-mismatch` header.
 - ❌ Hiding an **Edit** button and calling it authorization. ✅ A hidden button doesn't protect the endpoint — the handler must still call `authorize`.
 - ❌ Linking a social account by `profile.email`. ✅ Link only by `profile.verified_email()`, which returns an address the provider confirmed.
-- ❌ `async fn user(&self, request: &Request)` in a `RequestGuard`. ✅ Since 0.4.0 it takes `request: &mut Request` so a guard can attach verified credentials (token scopes) to `request.extensions_mut()`.
-- ❌ Hand-rolling a login rate limiter around `attempt`. ✅ Since 0.4.0 call `auth.attempt(..).throttle(Limit::per_minute(5))`.
+- ❌ `async fn user(&self, request: &Request)` in a `RequestGuard`. ✅ Since 0.4.0 it takes `request: &mut Request` so a guard can attach verified credentials (an API key record, token claims) to `request.extensions_mut()`.
+- ❌ Hand-rolling a login rate limiter around `attempt`. ✅ Since 0.6.0 `attempt` and `validate` already allow five attempts per minute per login and client network; call `.throttle(Limit::per_minute(n))` only to change the limit.
+- ❌ Returning a `422` to a throttled JSON login. ✅ Since 0.6.0 a throttled login answers `429` with the wait message.
+- ❌ Signing a user in with `auth.login(&user)` after a reset or custom check when they may have 2FA enabled. ✅ `auth.login(&user).with_two_factor().await?` sends them to the challenge page instead; `attempt` already does this.
+- ❌ Storing a personal access token or comparing one by hand. ✅ `auth.tokens()`, `PersonalAccessToken::create(&user, "name")`, and `Authenticate` — Laravel hashes the token (SHA-256) and reads the `Authorization: Bearer` header for you; a custom format is a `RequestGuard`.
+- ❌ Treating token scopes as authorization. ✅ Scopes only narrow what a token may do; still check a policy (`user.token_can("orders:update")` inside a policy returns `true` for session requests).
+- ❌ A `token_can` method or a `two_factor` field with another meaning on your `User` model. ✅ Since 0.6.0 `#[derive(Authenticatable)]` generates `token_can` and reads the `two_factor` field as `TwoFactorCredentials` — rename yours (keep the column with `#[column("two_factor")]`).
+- ❌ Checking a password in a sensitive settings handler instead of requiring confirmation. ✅ `RequirePassword` middleware (`RequirePassword::default()`, three hours) with a `#[laravel::auth::page(confirm_password)]` handler calling `auth.confirm_password(&form.password)`.
 - ❌ Using the `memory` cache store for password resets on multiple servers. ✅ Reset tokens live in the default cache; use `database` or `redis` when you run more than one server.
 - ❌ Filtering by an encrypted column. ✅ Ciphertext differs on every write, so `User::github_token.eq(..)` won't compile — store a one-way hash in a separate indexed column and query that.
 
@@ -52,6 +59,12 @@ The derive reads ID, password hash, and remember token from the `id`, `password`
 field's name must match your login form's field, because that's where a failed attempt's error
 goes. The `users` table needs a `password` column and a nullable `remember_token`
 (`table.remember_token()`).
+
+Since 0.6.0 the derive also generates `token_can` (for checking [token scopes](#protecting-routes-and-checking-scopes))
+and treats a field named `two_factor` as the user's [two-factor credentials](#two-factor-authentication)
+(`Option<Encrypted<TwoFactorCredentials>>`). A `User` with its own `token_can` method, or a
+`two_factor` field that means something else, must rename it — keep the column with
+`#[column("two_factor")]`.
 
 ## Setting up
 
@@ -88,6 +101,8 @@ application uses:
 #[laravel::auth::page(reset_password)]   // password reset email link
 #[laravel::auth::page(verification_notice)]  // RequireVerifiedEmail sends unverified users here
 #[laravel::auth::page(verify_email)]     // the handler that verifies the email
+#[laravel::auth::page(two_factor_challenge)] // attempt / login(..).with_two_factor() when 2FA is on
+#[laravel::auth::page(confirm_password)] // RequirePassword sends users here
 ```
 
 ## Logging in and out
@@ -143,6 +158,11 @@ Application::configure()
 
 ### Throttling logins
 
+Since 0.6.0 `attempt` and `validate` allow **five attempts per minute** for each login from the
+same client network even when you don't call `throttle`, so a bare `auth.attempt(..).await?` is
+already rate-limited. Laravel counts attempts by IPv4 address or IPv6 `/64` network. To change the
+limit on your login form, call `throttle`:
+
 ```rust
 use laravel::auth::Auth;
 use laravel::prelude::*;
@@ -151,7 +171,7 @@ use laravel::rate_limit::Limit;
 pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {
     auth.attempt(&form.email, &form.password)
         .remember(form.remember)
-        .throttle(Limit::per_minute(5))
+        .throttle(Limit::per_minute(3))
         .await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
@@ -159,31 +179,42 @@ pub async fn login(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redi
 ```
 
 `throttle(limit)` counts each attempt **before** checking the password and clears the count when
-the user logs in. Reaching the limit returns a validation error on the login field telling the
-user how many seconds to wait (five per minute = one attempt back every 12 seconds). The key
+the password matches. Reaching the limit sends the browser back to the form with a validation
+error on the login field telling the user how many seconds to wait (five per minute = one attempt
+back every 12 seconds; three = every 20). **JSON clients receive the same message with a `429`
+status** — since 0.6.0 a throttled login is `429`, not the `422` earlier versions returned. The key
 ignores case, accents, and surrounding whitespace in the email/username and includes the client
 network: since 0.5.0 an IPv4 address or an IPv6 `/64` network, so rotating addresses within the
-network doesn't reset the count. For a custom key or a `429` instead, use
-`rate_limit::{attempt, clear}` (or `check`/`hit` when only failed attempts should count) from the
-rate-limiting guide; build the key from `request.ip_network()` to match.
+network doesn't reset the count. On several servers use a shared cache so they enforce one limit.
+If you counted attempts yourself with `rate_limit::attempt` (or `check`/`hit` when only failed
+attempts should count), remove that code — the built-in limit replaces it. If the user has
+two-factor authentication enabled, `attempt` redirects them to your challenge page before signing
+them in; two-factor codes have their own rate limit, so a fresh login gives no extra guesses.
 
 ### Other login paths
 
 | Task | Call |
 |---|---|
 | Log in a user you already have | `auth.login(&user).await?` (also `.remember(bool)`) |
+| Log them in but still ask for a 2FA code | `auth.login(&user).with_two_factor().await?` |
 | Verify without logging in | `let Some(user) = auth.validate(&email, &password).await? else { .. }` |
 | Fail with a field error | `invalid!(email => "These credentials do not match our records.")` |
 | Log out | `auth.logout().await?` |
 | Log out this device only | `auth.logout_current_device().await?` |
-| Log out other devices | `auth.update_password(&form.password).await?` |
+| Log out other devices | `auth.logout_other_devices(&form.password).await?` |
 | Change password | `auth.update_password(&form.password).await?` (after `current_password` validation) |
+| Confirm the current password | `auth.confirm_password(&form.password).await?` |
+
+`login` signs the user in immediately, without asking for a password or a two-factor code; chain
+`with_two_factor()` when the user may have 2FA enabled (see [Two-factor authentication](#two-factor-authentication)).
 
 To handle a failed login yourself, call `validate` before `login` — `validate` checks the
 credentials and returns `Option<User>` without signing the user in, so you can log failures or
 tell suspended users why they're locked out. Since 0.5.0 `Auth::validate` also works on routes
 without a session (stateless `/api/*` login endpoints, routes authenticated by a `RequestGuard`)
-whenever the application registers a session guard for the user type:
+whenever the application registers a session guard for the user type; since 0.6.0 it enforces the
+same five-attempts-per-minute limit as `attempt`. Call `with_two_factor()` on `login` here too so
+a 2FA user still sees the challenge:
 
 ```rust
 let Some(user) = auth.validate(&form.email, &form.password).await? else {
@@ -196,7 +227,7 @@ if user.suspended_at.is_some() {
     invalid!(email => "This account has been suspended.");
 }
 
-auth.login(&user).remember(form.remember).await?;
+auth.login(&user).with_two_factor().remember(form.remember).await?;
 ```
 
 `create!` hashes a plain password for you, so a sign-up handler passes `password: &form.password`
@@ -233,11 +264,13 @@ auth.logout_current_device().await?;
 
 ### Logging out other devices
 
+Ask for the current password and pass it to `logout_other_devices`:
+
 ```rust
 #[laravel::input]
 #[validate(authenticated)]
 pub struct LogoutOtherDevices {
-    #[validate(required, current_password)]
+    #[validate(required)]
     password: Password,
 }
 
@@ -245,18 +278,76 @@ pub async fn logout_other_devices(
     auth: Auth<User>,
     Valid(form): Valid<LogoutOtherDevices>,
 ) -> laravel::Result<Redirect> {
-    auth.update_password(&form.password).await?;
+    auth.logout_other_devices(&form.password).await?;
 
     Ok(Redirect::back().with("status", "You're logged out on your other devices."))
 }
 ```
 
-Laravel stores a signed fingerprint of the password hash in each session and remember-me cookie
-and verifies it on every request. Because Bcrypt salts every hash, `update_password` produces a
-different stored hash even for the same password: the current device's fingerprint is refreshed
-(so it stays signed in), and every other device fails the check on its next request and is logged
-out. This happens whenever the stored hash changes, even if you write it another way — so raising
-`BCRYPT_ROUNDS` logs each user out of their other devices once.
+If the password is incorrect, Laravel returns a validation error on `password`. Otherwise it
+invalidates the user's other sessions and remember-me cookies — including any an attacker is
+using. This does **not** revoke personal access tokens. This happens whenever the stored password
+hash changes, even if you write it another way (a console command, a password reset), so raising
+`BCRYPT_ROUNDS` or resetting a password signs the user out of their other devices once. The
+current device stays signed in; `update_password` also signs out other devices.
+
+### Password confirmation
+
+Sensitive actions (viewing recovery codes, billing settings, deleting an account) can require the
+user to re-enter their password first. Attach `RequirePassword` to those routes, keeping the
+confirmation form itself outside the group:
+
+```rust
+use laravel::auth::{Authenticate, RequirePassword};
+use laravel::http::middleware::Throttle;
+
+route.middleware(Authenticate).group(|route| {
+    route.get("/confirm-password", password::show);
+
+    route
+        .post("/confirm-password", password::confirm)
+        .middleware(Throttle::per_minute(5));
+});
+
+route
+    .get("/settings/security", security::show)
+    .middleware(RequirePassword::default());
+```
+
+`RequirePassword` sends guests to the login page. A signed-in user who hasn't confirmed their
+password in the last **three hours** is redirected to the handler marked
+`#[laravel::auth::page(confirm_password)]`; JSON requests get a `423` response instead. The form
+posts a `password` field to a handler that calls `confirm_password` and redirects to the intended
+page:
+
+```rust
+#[laravel::auth::page(confirm_password)]
+pub async fn show() -> Page {
+    inertia::render("Auth/ConfirmPassword", props! {})
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ConfirmPassword {
+    #[validate(required)]
+    password: Password,
+}
+
+pub async fn confirm(
+    auth: Auth<User>,
+    form: Valid<ConfirmPassword>,
+) -> laravel::Result<Redirect> {
+    auth.confirm_password(&form.password).await?;
+
+    Ok(Redirect::intended(dashboard::show, ()))
+}
+```
+
+A wrong password returns a validation error on `password`; otherwise the confirmation is
+remembered in the session. Require it more often with `RequirePassword::within(15.minutes())`. If
+the confirmation expires mid-form, `Redirect::intended` returns the user to the form when the
+browser sends a same-site `Referer`, else to the fallback route; the original submission is not
+replayed. In a test, chain `password_confirmed` onto `acting_as`.
 
 ## Reading the current user
 
@@ -301,9 +392,11 @@ logged-in users to the `home` page, or else to `/`.
 
 ## Stateless authentication (session vs token guards)
 
-The session guard uses the session cookie and works on `web` routes. For bearer tokens, API keys,
-or signed credentials, implement `RequestGuard` on a service — its `user` method inspects the
-`Request` and returns the user, or `None`:
+The session guard uses the session cookie and works on `web` routes. On `api` routes, most apps
+use [personal access tokens](#personal-access-tokens-api-authentication) (`auth.tokens()`) or
+share the frontend's session ([single-page apps](#single-page-apps)). For bearer tokens of your
+own format, API keys, or signed credentials, implement `RequestGuard` on a service — its `user`
+method inspects the `Request` and returns the user, or `None`:
 
 ```rust
 use laravel::auth::RequestGuard;
@@ -339,13 +432,15 @@ hash of each token, never the plaintext, so a database leak doesn't expose live 
 If the guard returns `Ok(None)`, Laravel tries any fallback guards; by default guests then get
 `401` for JSON requests or a redirect to the login page. To send a bearer challenge instead,
 return `Err(laravel::abort(401).with_header("WWW-Authenticate", "Bearer"))` — an error stops
-authentication even if the route allows guests or has another guard. A guard that loads token
-scopes can share them with the handler via `request.extensions_mut().insert(scopes)` before
-returning `Ok(Some(user))` (only after authenticating the user, since a fallback guard may
+authentication even if the route allows guests or has another guard. A guard that verifies
+additional credential data (an API key record, token claims) can attach it to the request with
+`request.extensions_mut().insert(..)` before returning `Ok(Some(user))` so handlers and later
+middleware can read it (only after authenticating the user, since a fallback guard may
 authenticate someone else). Once the guard authenticates the request, `Authenticated<User>`,
-`Auth<User>`, and `request.user()` resolve to that user. A request guard needs no session, so it
-works on `api` routes — but there, `login`, `attempt`, `logout`, `logout_current_device`, and
-`update_password` return a server error.
+`Auth<User>`, and `request.user()` resolve to that user. A custom guard works without a session,
+so it works on `api` routes — but when it authenticates a stateless request, `login`, `attempt`,
+`logout`, `logout_current_device`, and `update_password` return a server error. Laravel's built-in
+personal access tokens also let users change their password without a session.
 
 ### Fallback guards and optional authentication (0.4.0)
 
@@ -370,6 +465,205 @@ route.get("/feed", feed::index)
 
 With `.optional()`, extract `Option<Authenticated<User>>` (or call `auth.user().await?`) to
 accept guests; without `.or_session()`, `.optional()` ignores session cookies even on `web`.
+
+## Personal access tokens (API authentication)
+
+Guide: <https://laravel.com/rust/docs/api-authentication>. Laravel's built-in tokens authenticate
+`src/routes/api.rs` for mobile apps, scripts, third-party integrations, and your own single-page
+app, using the existing user provider and `Authenticate` middleware. Each user can hold several
+tokens, grant each specific scopes, and revoke any of them; tokens are stored hashed in one
+`personal_access_tokens` table and sent as `Authorization: Bearer`. If you prefer your own format,
+key header, or signed credential, register a custom [request guard](#stateless-authentication-session-vs-token-guards)
+instead — tokens are optional.
+
+### Setup
+
+Call `auth.tokens()` inside `with_auth` alongside the session guard; tokens reuse the database
+connection and user provider:
+
+```rust
+use laravel::model;
+
+Application::configure()
+    .with_auth(|auth, _| {
+        auth.session::<model::Users<User>>();
+        auth.tokens().prefix("acme_");
+    })
+```
+
+The `prefix` is optional (it only affects new tokens) and lets a secret scanner recognize a
+committed token. Create the table with a migration holding the macro (it assumes integer user
+IDs; for UUIDs or another table, write the migration out with `user_id` adjusted):
+
+```rust
+laravel::auth::tokens_table!();
+```
+
+`laravel make:migration create_personal_access_tokens_table` generates the file; the columns are
+`user_id` (indexed, constrained, cascade on delete), `name`, `token` (length 64), `scopes` (text),
+`last_used_at`, `expires_at` (nullable, indexed), and `created_at`.
+
+### Issuing tokens
+
+Create tokens from a `POST` route in `src/routes/web.rs` so a browser session is required:
+
+```rust
+use laravel::auth::PersonalAccessToken;
+use laravel::prelude::*;
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    form: Valid<CreateToken>,
+) -> laravel::Result<Redirect> {
+    let token = PersonalAccessToken::create(&user, &form.name).await?;
+
+    inertia::flash("plain_text_token", token.plain_text())?;
+
+    Ok(Redirect::back())
+}
+```
+
+`create` returns a `NewAccessToken`: `plain_text()` is the only place the token string exists
+(Laravel stores its SHA-256 hash), and `token()` gives the stored `PersonalAccessToken`. Flash the
+plain text (e.g. `inertia::flash`) so the settings page shows it once, then ask the user to copy
+it — it can't be shown again.
+
+- **Scopes**: a token has every scope by default; chain `.scopes(["orders:read"])` (or
+  `.scopes(&form.scopes)`) to restrict it. Scope names are yours; validate the submitted list
+  against allowed values (`each(one_of([..]))`).
+- **Expiration**: tokens work until revoked, even after a password change or reset. Give a
+  temporary one a lifetime: `PersonalAccessToken::create(&user, "Trial import").scopes(["orders:create"]).expires_in(30.days()).await?`.
+  An expired token stops working immediately but stays in the table until pruned.
+
+### Protecting routes and checking scopes
+
+In `src/routes/api.rs` the same `Authenticate` middleware accepts a token — a valid bearer token
+makes the user available through `Authenticated<User>`, `Auth<User>`, and `request.user()`
+without a session, and does **not** log the user in to `web` routes:
+
+```rust
+route.get("/user", me).middleware(Authenticate);
+```
+
+On `401`, the `WWW-Authenticate` header tells the client what to do: `Bearer` asks for a token;
+`Bearer error="invalid_token"` means the token was invalid, expired, or revoked.
+
+Enforce scopes on the route with `RequireScopes::all([..])` (every scope) or
+`RequireScopes::any([..])` (at least one), after `Authenticate`:
+
+```rust
+use laravel::auth::{Authenticate, RequireScopes};
+
+route.middleware(Authenticate).group(|route| {
+    route
+        .get("/orders", orders::index)
+        .middleware(RequireScopes::all(["orders:read"]));
+
+    route
+        .post("/orders", orders::store)
+        .middleware(RequireScopes::any(["orders:create", "orders:admin"]));
+});
+```
+
+A missing scope is `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:read"`.
+Check one scope in a handler or policy with `user.token_can("orders:create")` (or
+`auth.token_can(..)`); for requests authenticated by a browser session `token_can` always returns
+`true`, so the same policy serves web and API:
+
+```rust
+#[policy]
+impl OrderPolicy {
+    pub fn update(user: &User, order: &Order) -> bool {
+        user.id == order.user_id && user.token_can("orders:update")
+    }
+}
+```
+
+Scopes only narrow what the token may do; the policy still checks the user's own permissions.
+`auth.token()` returns the current `PersonalAccessToken` (`Option`), and `user.token_can` is
+generated by `#[derive(Authenticatable)]` since 0.6.0 (rename a method of your own with that name).
+
+### Revoking and pruning
+
+```rust
+let tokens = PersonalAccessToken::of(&user).await?;         // list: id, name, scopes, timestamps
+
+let token = PersonalAccessToken::find(&user, id).await?.or_abort(404)?;
+token.revoke().await?;                                       // one token; None if another user's
+
+PersonalAccessToken::revoke_all(&user).await?;               // every token of a user
+```
+
+`of` returns records safe to pass to Inertia or JSON — no credential or hash; `last_used_at` is
+updated at most once a minute. `find` scopes to the logged-in user, so another user's ID gives
+`None`. An expired token stops working at once but stays in the database; the `auth:prune-tokens`
+command deletes tokens that expired more than 24 hours ago (`--hours` changes the window), e.g.
+`schedule.command("auth:prune-tokens").daily();`.
+
+### Mobile apps and logging out
+
+Register a login route in `src/routes/api.rs` outside `Authenticate` that exchanges email and
+password (plus a device `name`) for a token; `auth.validate` applies the built-in login limit.
+Because `validate` only checks email and password, accept an optional `code` field when 2FA is
+supported: if `user.has_two_factor()` and no code arrived, respond `{"two_factor": true}` so the
+app prompts and re-submits with `code`, verified by `two_factor.verify(&user, code).await?`
+(checks authenticator and recovery codes, marks the code used, five attempts/minute; invalid
+credentials or codes are `422`, too many attempts `429`). Then
+`PersonalAccessToken::create(&user, &form.device_name)` and return `token.plain_text()`.
+
+To log out a phone, revoke only the token it sent:
+
+```rust
+use laravel::http::NoContent;
+
+pub async fn destroy(auth: Auth<User>) -> laravel::Result<NoContent> {
+    let token = auth.token().await?.or_abort(401)?;
+
+    token.revoke().await?;
+
+    Ok(NoContent)
+}
+```
+
+`auth.logout()` ends a browser session and needs a session — keep it for the web logout route.
+Personal access tokens let a user change their password without a session; `logout_other_devices`
+and `update_password` do not revoke tokens (`revoke_all` does).
+
+### Single-page apps
+
+A Next.js/Nuxt/React/Vue frontend talking to a Laravel API doesn't need tokens: use cookie-based
+session auth, which gives CSRF protection and keeps credentials out of browser storage. Call
+`stateful_api` in `with_middleware` so the frontend's session cookies authenticate `api` routes
+(no `auth.tokens()` or table needed when only your own frontend calls the API):
+
+```rust
+Application::configure()
+    .with_middleware(|middleware, _| {
+        middleware.stateful_api();
+    })
+```
+
+Sign in through the normal login route and protect API routes with `Authenticate`; an expired
+session returns `401` so the frontend can redirect to login. A frontend served separately has no
+CSRF cookie yet when it posts to login — add a `GET` route in `web` (`route.get("/csrf-cookie", async || NoContent);`)
+that the frontend calls first, then send the URL-decoded `XSRF-TOKEN` cookie as `X-XSRF-TOKEN`
+with `credentials: 'include'`. For a frontend on another subdomain, set `SESSION_DOMAIN=.example.com`
+and allow the exact origin in `src/config/cors.rs` with `credentials: true` and `paths` including
+`api/*`, `csrf-cookie`, `login`, and `logout`; only share cookies across subdomains you control.
+`stateful_api` routes skip CSRF checks on stateless API requests (see [CSRF](#csrf)).
+
+### Testing tokens
+
+`acting_as(&user).with_scopes(["orders:read"])` tests which routes a token with those scopes may
+call, without creating a token; without `with_scopes` the user has every scope.
+
+```rust
+app.post("/api/orders")
+    .acting_as(&user)
+    .with_scopes(["orders:read"])
+    .await
+    .assert_forbidden();
+```
 
 ## Authorization
 
@@ -556,9 +850,11 @@ pub async fn show(session: Session) -> String {
 ```
 
 `StartSession` is in the `web` group, so every route in `src/routes/web.rs` has a session; routes
-in `src/routes/api.rs` are stateless. Taking `Session` on a route that doesn't run `StartSession`
-fails the request with a server error — if your handler already takes `Request`, or the route
-might not have a session, call `request.session()`, which returns `laravel::Result<&Session>`.
+in `src/routes/api.rs` are stateless by default (a session there needs `StartSession` and
+`EncryptCookies` attached, as `stateful_api()` does for a [single-page app](#single-page-apps)).
+Taking `Session` on a route that doesn't run `StartSession` fails the request with a server error
+— if your handler already takes `Request`, or the route might not have a session, call
+`request.session()`, which returns `laravel::Result<&Session>`.
 
 | Call | Does |
 |---|---|
@@ -792,8 +1088,9 @@ fetch("/messages", {
 
 A webhook has no way of knowing your user's token, so verify those requests with the provider's
 signature instead. A webhook rarely needs the session, so the best place is usually
-`src/routes/api.rs`, which CSRF protection doesn't cover. To keep one in `src/routes/web.rs`,
-exclude it:
+`src/routes/api.rs` — Laravel skips CSRF checks on stateless API requests, even when you enable
+sessions for your frontend with [`stateful_api`](#single-page-apps). To keep one in
+`src/routes/web.rs`, exclude it:
 
 ```rust
 use laravel::http::middleware::PreventRequestForgery;
@@ -886,7 +1183,9 @@ to decrypt. Laravel also uses the encrypter for your cookies, including the sess
   `Debug` as `Encrypted([redacted])`, and doesn't implement `Serialize`, so `#[serde(skip)]` is
   required. Give the column a `text` type, since ciphertext is longer and varies in length.
   `Encrypted<Vec<T>>`, `Encrypted<HashMap<K, V>>`, `Encrypted<serde_json::Value>`, and a struct
-  deriving `db::Json` all work.
+  deriving `db::Json` all work — the `two_factor` field is `Encrypted<TwoFactorCredentials>`. A
+  plain list such as `Encrypted<Vec<String>>` takes the list in `create!`/`update!` and derefs to
+  it when loaded (`user.emergency_numbers.as_ref().map(|n| n.len())`).
 - `Encrypter::new([7; 32], Cipher::Aes256Cbc)?` builds an explicit-key encrypter (AES-CBC with
   HMAC-SHA256, or GCM).
 
@@ -1147,7 +1446,14 @@ passwords.reset(&form.email, &form.token, &form.password).await?;
 single-use and valid for **60 minutes**; an invalid or expired token returns a validation error on
 the `email` field with "This password reset token is invalid." Like changing a password, a reset
 logs the user out on every device. It doesn't log them in — pass the returned user to
-`auth.login(&user)` if you want that.
+`auth.login(&user).with_two_factor()` if you want that, so a user who enabled two-factor
+authentication still has to enter a code:
+
+```rust
+let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+
+auth.login(&user).with_two_factor().await?;
+```
 
 To catch an expired or already-used link before the user types a password, call `validate` on the
 reset page: it returns the matching user or `None` **without consuming the token**.
@@ -1212,19 +1518,162 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
 }
 ```
 
+## Two-factor authentication
+
+Guide: <https://laravel.com/rust/docs/two-factor-authentication>. Laravel generates the QR code
+users scan to pair an authenticator app and verifies both time-based (six-digit) and recovery
+codes. Your application provides a settings page to manage the authenticator and a challenge
+page to finish logging in.
+
+### Setting up
+
+Add a nullable text column to `users` (`table.text("two_factor").nullable()`) and a
+`two_factor` field to `User`; the `Authenticatable` derive recognizes the field by name. It stores
+the authenticator secret and unused recovery codes encrypted, and stays `None` until the user
+confirms setup:
+
+```rust
+use laravel::auth::{Authenticatable, RememberToken, TwoFactorCredentials};
+use laravel::crypt::Encrypted;
+
+#[model]
+#[derive(Authenticatable)]
+pub struct User {
+    // ...
+    #[serde(skip)]
+    pub two_factor: Option<Encrypted<TwoFactorCredentials>>,
+}
+```
+
+`user.has_two_factor()` is `false` until setup is confirmed. Since 0.6.0 a `two_factor` field on
+the model is always read as these credentials — a field with that name for something else must be
+renamed (keep the column with `#[column("two_factor")]`).
+
+### Challenging users at login
+
+Your login handler stays the same: when a 2FA user's password matches, `attempt` redirects them
+to your challenge page and they remain a guest until a valid code arrives. `login` signs the user
+in immediately, so a manual sign-in (after a password reset, a custom `validate` flow) calls
+`auth.login(&user).with_two_factor().await?` to ask for a code when 2FA is enabled.
+
+Add the challenge routes in `src/routes/web.rs` beside the login routes, mark the page handler
+with `#[laravel::auth::page(two_factor_challenge)]`, and take `TwoFactor<User>` in the handlers:
+
+```rust
+use laravel::auth::TwoFactor;
+
+#[laravel::auth::page(two_factor_challenge)]
+pub async fn show_challenge(two_factor: TwoFactor<User>) -> laravel::Result<Response> {
+    if two_factor.challenged_user().await?.is_none() {
+        return Ok(redirect!(auth::show_login).into_response());
+    }
+
+    Ok(inertia::render("Auth/TwoFactorChallenge", props! {}).into_response())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Challenge {
+    #[validate(required)]
+    code: Password,
+}
+
+pub async fn challenge(
+    two_factor: TwoFactor<User>,
+    form: Valid<Challenge>,
+) -> laravel::Result<Redirect> {
+    two_factor.challenge(&form.code).await?;
+
+    Ok(Redirect::intended(dashboard::show, ()))
+}
+```
+
+Use a text input (codes may start with zero; recovery codes are pasted) and declare `code` as a
+`Password` so it stays out of logs and old input. Each code works once; a valid code signs the
+user in and honors the login form's "remember me". Errors go on the `code` field. Laravel limits
+each account to **five code attempts per minute** even across new logins, and the pending
+challenge expires after **ten minutes** (`challenged_user` returns `None`, so show the session's
+`status` message on the login page). A JSON login request gets `{"two_factor": true}` instead of
+a redirect; submit the code to the challenge route with the same session — an invalid code is
+`422`, too many attempts `429`, and the challenge handler picks the success response.
+
+### Managing two-factor authentication
+
+Register settings routes in `web`; protect them with `RequirePassword` (password confirmation):
+
+```rust
+route.middleware(RequirePassword::default()).group(|route| {
+    route.get("/settings/two-factor", two_factor::show);
+    route.post("/settings/two-factor", two_factor::enable);
+    route.post("/settings/two-factor/confirm", two_factor::confirm);
+    route.post("/settings/two-factor/recovery-codes", two_factor::regenerate_recovery_codes);
+    route.delete("/settings/two-factor", two_factor::disable);
+});
+```
+
+- **QR code** — `two_factor.enable().await?` starts setup (kept in the session, so a refresh shows
+  the same code). `two_factor.pending()?` gives `Some(setup)` with `setup.qr_code_svg()?` and
+  `setup.secret()` for the manual key. Recovery codes for display: `user.two_factor.as_ref().map(|c| c.recovery_codes())`
+  — `null` means not enabled yet, an empty list means all used.
+- **Confirm** — `two_factor.confirm(&form.code).await?` checks the first code from the app, turns
+  2FA on, and generates **eight** recovery codes (now visible via `recovery_codes()`).
+- **Regenerate recovery codes** — `two_factor.regenerate_recovery_codes().await?` replaces every
+  previous code immediately.
+- **Disable** — `two_factor.disable().await?` cancels a pending setup or turns 2FA off, removing
+  the secret and remaining recovery codes and signing the user out of their other browser
+  sessions. To pair a new phone the user must disable first; calling `enable` while 2FA is on
+  won't generate a new QR code, and until the new setup is confirmed a password alone signs in.
+
+### Testing two-factor
+
+`two_factor_code()` on the response that started setup returns the six-digit code the app would
+show; send the response's cookies with it so the pending setup is found in the same session.
+Chain `.password_confirmed()` when the settings routes sit behind `RequirePassword`:
+
+```rust
+let setup = app.post("/settings/two-factor").acting_as(&user).password_confirmed().await;
+
+app.post("/settings/two-factor/confirm")
+    .acting_as(&user)
+    .with_cookies_from(&setup)
+    .form([("code", setup.two_factor_code())])
+    .await
+    .assert_redirect()
+    .assert_valid(&["code"]);
+
+assert!(User::find_or_fail(user.id).await?.has_two_factor());
+```
+
+To test a login without setup, create a user with `TwoFactorCredentials::generate()?` as
+`two_factor: &credentials` and submit `credentials.current_code()` to the challenge route; the
+login response redirects to `/two-factor-challenge` and `assert_guest()` still holds.
+
 ## Authentication events (0.4.0)
 
 `laravel::auth::events` provides `Registered<U>`, `LoginThrottled`, `AttemptingLogin`,
 `CredentialsValidated<U>`, `LoginFailed<U>`, `LoggedIn<U>`, `UserAuthenticated<U>`,
-`LoggedOut<U>`, `CurrentDeviceLoggedOut<U>`, `OtherDevicesLoggedOut<U>`,
-`PasswordResetLinkSent<U>`, `PasswordReset<U>`, and `EmailVerified<U>`. Listen with a normal
-`#[listener]` (e.g. update `last_login_at` on `LoggedIn<User>`). Since 0.5.0 `LoggedIn.remember`
-is `true` both when a user logs in with "remember me" enabled and when their remember cookie logs
-them back in — check `auth.via_remember()` on the request to tell the two apart; `AttemptingLogin`, `LoginFailed`, and `LoginThrottled` carry
-`event.login` (never the password); `LoginFailed.user` holds the matching user or `None`. Your
-sign-up handler dispatches `Registered { user }` itself with `laravel::event::dispatch(..).await?`
-after creating the user and before `login`. Request guards and `acting_as` in tests do not fire
-login events. Listener errors are reported without interrupting authentication.
+`LoggedOut<U>`, `CurrentDeviceLoggedOut<U>`, `OtherDevicesLoggedOut<U>`, `PasswordUpdated<U>`,
+`PasswordResetLinkSent<U>`, `PasswordReset<U>`, `EmailVerified<U>`, and the two-factor events
+`TwoFactorChallenged<U>`, `TwoFactorFailed<U>`, `TwoFactorThrottled<U>`, `TwoFactorEnabled<U>`,
+`TwoFactorDisabled<U>`, `RecoveryCodesGenerated<U>`, and `RecoveryCodeUsed<U>` (its `remaining`
+says how many codes are left). Listen with a normal `#[listener]` (e.g. update `last_login_at` on
+`LoggedIn<User>`). Payload notes:
+
+- `LoggedIn.remember` (since 0.5.0) is `true` both when a user logs in with "remember me" enabled
+  and when their remember cookie logs them back in — check `auth.via_remember()` on the request to
+  tell the two apart. With 2FA enabled, `CredentialsValidated` fires after the password matches,
+  so wait for `LoggedIn` before recording a completed sign-in.
+- `AttemptingLogin`, `LoginFailed`, and `LoginThrottled` carry `event.login` (never the password);
+  `LoginFailed.user` holds the matching user or `None`. A throttled attempt fires
+  `LoginThrottled` (with `event.ip` and `event.retry_after`) instead of `AttemptingLogin` and
+  `LoginFailed`. `TwoFactorThrottled` carries `event.user` and `event.retry_after`, and no
+  `TwoFactorFailed` fires when an attempt is throttled.
+- Your sign-up handler dispatches `Registered { user }` itself with
+  `laravel::event::dispatch(..).await?` after creating the user and before `login`; unlike events
+  Laravel dispatches during authentication, listener errors on events you dispatch are returned to
+  your handler. Request guards and `acting_as` in tests do not fire login events. Listener errors
+  Laravel dispatches are reported without interrupting authentication, and pending events are
+  discarded if the transaction rolls back.
 
 ## Social login
 
@@ -1670,9 +2119,13 @@ async fn users_can_log_in(app: Application) -> laravel::Result<()> {
 `assert_authenticated` verifies that a user is signed into the session, `assert_authenticated_as(&user)`
 verifies which user, and `assert_guest` confirms nobody is authenticated (for example after a wrong
 password). `with_cookies_from(&response)` carries the response's session cookie into the next
-request.
+request. Chain `.password_confirmed()` onto `acting_as` to visit a route behind
+`RequirePassword` without submitting the confirmation form; for tokens, see
+[Testing tokens](#testing-tokens).
 
 Guides: <https://laravel.com/rust/docs/authentication> ·
+<https://laravel.com/rust/docs/two-factor-authentication> ·
+<https://laravel.com/rust/docs/api-authentication> ·
 <https://laravel.com/rust/docs/authorization> ·
 <https://laravel.com/rust/docs/session> ·
 <https://laravel.com/rust/docs/cookies> ·
