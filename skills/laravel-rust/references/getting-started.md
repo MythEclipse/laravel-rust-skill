@@ -360,10 +360,11 @@ Every new application ships two instruction files and a `.agents/skills/` direct
 
 - `AGENTS.md` — the application's layout, verification commands, and conventions.
 - `CLAUDE.md` — imports `@AGENTS.md`, so either file gives the same instructions.
-- `.agents/skills/` — eight Agent Skills loaded on demand: `writing-laravel-rust-apps`,
+- `.agents/skills/` — nine Agent Skills loaded on demand (since 0.7.0): `writing-laravel-rust-apps`,
   `database-and-models`, `validation-and-input`, `auth-and-authorization`,
-  `queues-and-workflows`, `testing-laravel-rust-apps`, `inertia-frontend`,
-  `upgrading-laravel-rust`.
+  `queues-and-workflows`, `ai-sdk`, `testing-laravel-rust-apps`, `inertia-frontend`,
+  `upgrading-laravel-rust`. When upgrading an existing app, add any newly introduced skill to
+  the Skills section of `AGENTS.md` as well.
 
 Update `AGENTS.md` and `.agents/skills/` as the application grows, so every session follows the
 team's patterns. Because the crate bundles the complete Markdown guides for the installed
@@ -389,14 +390,42 @@ Because `docs/upgrade.md` is organized chronologically, an agent applies every v
 strictly newer than the starting version, oldest to newest, in a single pass. Following the
 skill, it will:
 
-1. Record the currently resolved `laravel-rust` version.
-2. Check crates.io, update `Cargo.toml` (preserving enabled Cargo features when crossing `0.x`
-   minor versions), and run `cargo update -p laravel-rust`.
+1. Record the currently resolved `laravel-rust` version with `cargo pkgid laravel-rust` in
+   **this checkout** — do not skip the upgrade because recalled memories say it was already
+   merged; those often describe a different repository.
+2. Check crates.io, edit the `laravel-rust` requirement in `Cargo.toml` (preserving enabled
+   Cargo features) whenever crossing a `0.x` minor version, then run
+   `cargo update -p laravel-rust` and confirm with `cargo pkgid laravel-rust` — `cargo update -p`
+   alone respects Cargo's `0.x` semver rules and will not leave the old minor series. Bump companion crates that depend on
+   `laravel-rust` (such as `halogen` / `halogen-react`) in lockstep: inspect their
+   `[dependencies.laravel-rust]` in `~/.cargo/registry/src/*/<crate>-<version>/Cargo.toml` to find
+   the earliest version requiring the target series, align their matching npm packages too, and
+   check the new versions' Cargo features for removals before running `cargo update` — an obsolete
+   feature in a dev-dependency blocks resolution even when the framework itself resolves cleanly.
+   After bumping a companion crate, read the trait definitions your app implements in its `src/`
+   before running `cargo check`: for example, Halogen 0.8 replaced the resource-generic
+   `Action<R>` with a non-generic `Action` declaring `type Model`/`type User` (a blanket
+   `ActionOf<R>` impl keeps resource registration working) and replaced the `contract-checks`
+   dev feature with `testing`.
 3. Locate the newly installed crate's `docs/` and read `docs/upgrade.md` in full.
 4. Search the application for every breaking change between the two versions, apply the
-   migrations that affect it, and update any local `.agents/skills/` examples that changed.
+   migrations that affect it, and sync local `.agents/skills/` with the target tag's official
+   skills: download `https://codeload.github.com/laravel/rust/tar.gz/refs/tags/vX.Y.Z` (the
+   `laravel/rust` tag ships `.agents/skills/`; the `laravel/rust-framework` tag does not), diff it
+   against the repo's `.agents/skills/`, and copy only changed files so app-specific skills survive.
+   Preserve exact upstream bytes (tarball extraction or `curl -fsSL -o`) — routing file contents
+   through tool stdout can drop the trailing newline and create spurious diffs against upstream
+   blob hashes; compare local files to the tag's git blob SHAs (`sha1("blob <len>\0" + bytes)`) to
+   confirm an exact sync. For a small set of changed files, `gh api
+   'repos/laravel/rust/contents/<path>?ref=vX.Y.Z' --jq .content | base64 -d > <path>` writes the
+   exact blob straight to disk; enumerate the tag's files first with
+   `gh api repos/laravel/rust/git/trees/vX.Y.Z?recursive=1 --jq '.tree[].path'`.
 5. Run `cargo fmt`, `cargo clippy --all-targets`, `cargo test`, and `cargo run -- route:list`,
-   then report what changed plus any behavioural or `.env` defaults worth reviewing.
+   plus `npm run build` when the app has frontend assets, then report what changed plus any
+   behavioural or `.env` defaults worth reviewing. When a check fails, stash only the manifests
+   (`git stash push Cargo.toml Cargo.lock`) and rerun it on the base version before attributing it
+   to the upgrade; for test binaries sharing one SQLite database, distinguish parallel-state flakes
+   with `cargo test --test <target> -- --test-threads=1`.
 
 The prompt is just "Upgrade Laravel to the latest version." (or a specific release). For an
 application created before the skill existed, install it first:
